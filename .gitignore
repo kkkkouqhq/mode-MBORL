@@ -1,4 +1,6 @@
 .pixi/
 LOM/
+OfflineRL-Kit/
 *.pth
+*.egg-info/
 __pycache__/
