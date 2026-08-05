@@ -79,11 +79,31 @@ pixi run train-all
 
 所有环境变量(`MUJOCO_PY_MUJOCO_PATH`、`LD_LIBRARY_PATH`、`CPATH`、`MUJOCO_GL`)由 pixi 激活时自动设置,`pixi run` / `pixi shell` 内无需手动 export。
 
-### 五、文件说明
+### 五、MOPO 复现(以及其他 model-based 基线)
+
+**不要用 [tianheyu927/mopo](https://github.com/tianheyu927/mopo) 官方仓库**:它基于 Python 3.6.5 + TensorFlow 1.14(GPU 版只支持 CUDA 10)+ ray 0.7.1 + MuJoCo 2.0,TF 1.14 没有为 Ampere 及之后的 GPU(RTX 30/40、A100 等)编译的 CUDA 内核,在现代显卡上无法用 GPU 运行。而且 MOPO 论文原文的数字是在 **d4rl v0** 数据集上报告的,与 LOM 使用的 v2 不可直接比较。
+
+本仓库改用 [OfflineRL-Kit](https://github.com/yihaosun1124/OfflineRL-Kit) 的 PyTorch 实现(setup 时自动克隆并固定 commit `951302e`),它在 d4rl v2 上复现并公开了 MOPO 的基准结果(4 seeds),与 LOM 的评测口径一致,且直接复用本环境(同一套 torch / gym / d4rl / mujoco-py):
+
+```bash
+# 单任务:pixi run train-mopo <env_name> [seed] [gpu_id]
+pixi run train-mopo halfcheetah-medium-replay-v2 1 0
+
+# 完整基准:9 个 locomotion 任务 x 4 seeds,自动分发到所有 GPU
+pixi run train-all-mopo
+```
+
+每个任务的 rollout-length / penalty-coef 已按 OfflineRL-Kit 的推荐值写进 `scripts/train_mopo.sh`,无需手动指定。日志(csv + tensorboard)与模型写入 `$LOM_NAS_ROOT/mopo-runs/log/<task>/mopo&.../`,评估指标为 `eval/normalized_episode_reward`。OfflineRL-Kit 在 d4rl v2 上的 MOPO 参考结果(可用于和你自己的复现对照):halfcheetah-medium 72.4±4.2、hopper-medium 62.8±38.1、walker2d-medium 84.1±3.2 等,完整表格见其 README。
+
+OfflineRL-Kit 同时提供 COMBO、RAMBO、MOBILE、CQL、IQL、TD3+BC、EDAC 等实现(`OfflineRL-Kit/run_example/`),做 model-based 对比实验时可以直接按 `train_mopo.sh` 的模式扩展。
+
+### 六、文件说明
 
 - `pixi.toml` / `pixi.lock` — 锁定的环境定义(提交 lock 文件保证跨机器一致);
 - `scripts/setup.sh` — 一次性初始化(MuJoCo 210 / LOM 源码 / d4rl);
 - `scripts/check_env.py` — 环境自检;
-- `scripts/train_one.sh` — 单任务训练,产物写入 NAS;
-- `scripts/run_all.sh` — 多任务多种子批量复现,按 GPU 轮询分发;
-- `LOM/` — setup 时克隆的官方代码(已 gitignore,固定在 commit `e7cf8a3`)。
+- `scripts/train_one.sh` — LOM 单任务训练,产物写入 NAS;
+- `scripts/run_all.sh` — LOM 多任务多种子批量复现,按 GPU 轮询分发;
+- `scripts/train_mopo.sh` / `scripts/run_all_mopo.sh` — MOPO 对应的单任务 / 批量脚本(含每任务超参);
+- `LOM/` — setup 时克隆的 LOM 官方代码(已 gitignore,固定在 commit `e7cf8a3`);
+- `OfflineRL-Kit/` — setup 时克隆的 model-based 基线库(已 gitignore,固定在 commit `951302e`)。

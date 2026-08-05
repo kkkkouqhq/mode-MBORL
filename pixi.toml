@@ -30,6 +30,10 @@ click = "*"
 wandb = "*"
 tqdm = "*"
 scikit-learn = "*"
+# for OfflineRL-Kit (MOPO and other model-based baselines):
+pandas = "*"
+matplotlib = "*"
+tensorboard = "*"
 
 # d4rl itself is installed by scripts/setup.sh with --no-deps
 # (its setup.py drags in dm_control / mjrl / carla, none of which are
@@ -48,3 +52,5 @@ check = "python scripts/check_env.py"
 check-data = "python scripts/check_env.py --with-dataset"
 train = "bash scripts/train_one.sh"
 train-all = "bash scripts/run_all.sh"
+train-mopo = "bash scripts/train_mopo.sh"
+train-all-mopo = "bash scripts/run_all_mopo.sh"

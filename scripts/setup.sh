@@ -7,6 +7,10 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 # Pinned for reproducibility (LOM master as of 2025-02-23).
 LOM_COMMIT="e7cf8a37b05adeb983af8c288abd06f1c37e9f40"
+# OfflineRL-Kit provides validated PyTorch implementations of MOPO and other
+# model-based baselines on D4RL v2 (the official MOPO repo is TF 1.14 / CUDA 10
+# and cannot run on modern GPUs).
+ORLKIT_COMMIT="951302eed019f047c490cfe05b23beb2cf29f714"
 
 # ---------------------------------------------------------------------------
 # 1. MuJoCo 2.1.0 binaries (required by mujoco-py 2.1.2.14)
@@ -35,7 +39,19 @@ git -C "$REPO_ROOT/LOM" checkout --quiet "$LOM_COMMIT"
 echo ">>> LOM pinned at $LOM_COMMIT"
 
 # ---------------------------------------------------------------------------
-# 3. d4rl (no-deps: dm_control / mjrl / carla are not needed for locomotion)
+# 3. OfflineRL-Kit (MOPO and other model-based baselines, PyTorch)
+# ---------------------------------------------------------------------------
+if [ ! -d "$REPO_ROOT/OfflineRL-Kit/.git" ]; then
+    echo ">>> Cloning OfflineRL-Kit ..."
+    git clone https://github.com/yihaosun1124/OfflineRL-Kit.git "$REPO_ROOT/OfflineRL-Kit"
+fi
+git -C "$REPO_ROOT/OfflineRL-Kit" fetch --quiet origin
+git -C "$REPO_ROOT/OfflineRL-Kit" checkout --quiet "$ORLKIT_COMMIT"
+echo ">>> OfflineRL-Kit pinned at $ORLKIT_COMMIT"
+pip install --no-deps -e "$REPO_ROOT/OfflineRL-Kit" --quiet
+
+# ---------------------------------------------------------------------------
+# 4. d4rl (no-deps: dm_control / mjrl / carla are not needed for locomotion)
 # ---------------------------------------------------------------------------
 if ! python -c "import mjrl" >/dev/null 2>&1; then
     echo ">>> Installing mjrl (needed for d4rl env registration) ..."
@@ -49,7 +65,7 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# 4. Trigger the mujoco-py cython build (one-off, takes a few minutes)
+# 5. Trigger the mujoco-py cython build (one-off, takes a few minutes)
 # ---------------------------------------------------------------------------
 echo ">>> Compiling mujoco-py (first import) ..."
 python -c "import mujoco_py; print('mujoco-py OK:', mujoco_py.__version__)"
