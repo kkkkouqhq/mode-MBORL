@@ -1,0 +1,4 @@
+.pixi/
+LOM/
+*.pth
+__pycache__/
