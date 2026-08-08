@@ -6,6 +6,7 @@
 # Usage:
 #   pixi run train-all                  # seeds 0..4 (paper reports mean over seeds)
 #   SEEDS="0 1 2" pixi run train-all    # custom seeds
+#   GPUS="0 2 5" pixi run train-all     # only use these (idle) GPUs; default: all
 #   MAX_PARALLEL_PER_GPU=2 pixi run train-all
 set -uo pipefail
 
@@ -38,13 +39,18 @@ envs=(
     'walker2d-medium-expert-v2'
 )
 
-num_gpus=$(nvidia-smi -L | wc -l)
+if [ -n "${GPUS:-}" ]; then
+    read -ra gpu_list <<< "$GPUS"
+else
+    mapfile -t gpu_list < <(nvidia-smi --query-gpu=index --format=csv,noheader)
+fi
+num_gpus=${#gpu_list[@]}
 if [ "$num_gpus" -eq 0 ]; then
-    echo "No GPU found (nvidia-smi returned nothing)." >&2
+    echo "No GPU found (set GPUS=\"0 1 ...\" or check nvidia-smi)." >&2
     exit 1
 fi
 max_jobs=$((num_gpus * MAX_PARALLEL_PER_GPU))
-echo ">>> $num_gpus GPU(s), max $max_jobs concurrent jobs, seeds: $SEEDS"
+echo ">>> using GPU(s): ${gpu_list[*]}, max $max_jobs concurrent jobs, seeds: $SEEDS"
 
 i=0
 for seed in $SEEDS; do
@@ -52,7 +58,7 @@ for seed in $SEEDS; do
         while [ "$(jobs -rp | wc -l)" -ge "$max_jobs" ]; do
             sleep 30
         done
-        gpu=$((i % num_gpus))
+        gpu=${gpu_list[$((i % num_gpus))]}
         echo ">>> launching $env (seed $seed) on GPU $gpu"
         bash "$REPO_ROOT/scripts/train_one.sh" "$env" "$seed" "$gpu" \
             > "$STDOUT_DIR/${env}_seed${seed}.log" 2>&1 &
