@@ -33,9 +33,10 @@ export LOM_NAS_ROOT=/mnt/nas/$USER/lom     # 改成你的 NAS 挂载点
 pixi run train halfcheetah-full-replay-v2 0 0
 
 # 7. 复现论文完整表格:15 个 D4RL locomotion 任务 x 5 个种子,
-#    自动在所有可见 GPU 上轮询分发
-pixi run train-all
-# 自定义:SEEDS="0 1 2" MAX_PARALLEL_PER_GPU=2 pixi run train-all
+#    在指定 GPU 上轮询分发(共享服务器上请先用 nvidia-smi 确认空闲卡)
+GPUS="0 1 2 3" pixi run train-all
+# 其他选项:SEEDS="0 1 2" MAX_PARALLEL_PER_GPU=2 pixi run train-all
+# 不设 GPUS 时默认使用本机全部 GPU(仅适合独占整台机器时)
 ```
 
 长时间实验建议放在 `tmux` / `nohup` 里跑,例如:
