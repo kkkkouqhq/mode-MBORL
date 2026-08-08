@@ -76,7 +76,8 @@ pixi run train-all
 - **缺 `libGL.so` 链接符号**:通过 conda-forge `libgl-devel` 提供,无需系统 `libgl1-mesa-dev`;
 - **numpy ≥ 1.24 移除 `np.bool`/`np.float`**:已固定 numpy 1.23;
 - **d4rl 官方 setup.py 依赖地狱**(dm_control / flow / carla):以 `--no-deps` 方式安装 d4rl + mjrl,只保留 locomotion 任务所需依赖;`import d4rl` 时打印的 Flow/CARLA/dm_control 警告属正常现象,不影响本论文用到的 MuJoCo locomotion 环境;
-- **无显示器的服务器渲染**:默认 `MUJOCO_GL=osmesa`,headless 可用。
+- **无显示器的服务器渲染**:默认 `MUJOCO_GL=osmesa`,headless 可用;
+- **V100 上报 `CUDA-capable device(s) is/are busy or unavailable`**:容器若自带 CUDA ≥ 13 工具包(CUDA 13 已放弃 Volta/V100 支持),其 compat `libcuda` 可能抢在真实驱动库之前被加载。本环境已在 `LD_LIBRARY_PATH` 中把 `/usr/lib/x86_64-linux-gnu`(驱动库位置)置于前面规避。注意 `pixi run` 必须在本仓库目录下执行,否则会用到容器全局的 pixi 环境(其新版 torch 不支持 V100)。
 
 所有环境变量(`MUJOCO_PY_MUJOCO_PATH`、`LD_LIBRARY_PATH`、`CPATH`、`MUJOCO_GL`)由 pixi 激活时自动设置,`pixi run` / `pixi shell` 内无需手动 export。
 
