@@ -13,6 +13,20 @@ ENV_NAME="${1:?usage: train_one.sh <env_name> [seed] [gpu_id]}"
 SEED="${2:--1}"
 GPU_ID="${3:-0}"
 
+# Fail fast on typos: LOM only raises an opaque TypeError for unknown envs.
+valid_envs=(
+    halfcheetah-medium-v2 hopper-medium-v2 walker2d-medium-v2
+    halfcheetah-medium-replay-v2 hopper-medium-replay-v2 walker2d-medium-replay-v2
+    halfcheetah-medium-expert-v2 hopper-medium-expert-v2 walker2d-medium-expert-v2
+    halfcheetah-expert-v2 hopper-expert-v2 walker2d-expert-v2
+    halfcheetah-full-replay-v2 hopper-full-replay-v2 walker2d-full-replay-v2
+)
+if [[ ! " ${valid_envs[*]} " == *" $ENV_NAME "* ]]; then
+    echo "ERROR: unknown env name '$ENV_NAME' (typo?). Valid options:" >&2
+    printf '  %s\n' "${valid_envs[@]}" >&2
+    exit 1
+fi
+
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 NAS_ROOT="${LOM_NAS_ROOT:-$HOME/lom-data}"
 
