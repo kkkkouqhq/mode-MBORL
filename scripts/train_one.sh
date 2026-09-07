@@ -5,8 +5,8 @@
 #   pixi run train <env_name> [seed] [gpu_id]
 #   e.g.  pixi run train halfcheetah-full-replay-v2 0 0
 #
-# Datasets and logs go to $LOM_NAS_ROOT (default: ~/lom-data). Point this at
-# your NAS mount, e.g.  export LOM_NAS_ROOT=/mnt/nas/$USER/lom
+# Datasets and logs go to $MBORL_DATA_ROOT (default: ~/mborl-data). Point this at
+# your NAS mount, e.g.  export MBORL_DATA_ROOT=/mnt/nas/$USER/mborl-data
 set -euo pipefail
 
 ENV_NAME="${1:?usage: train_one.sh <env_name> [seed] [gpu_id]}"
@@ -28,7 +28,7 @@ if [[ ! " ${valid_envs[*]} " == *" $ENV_NAME "* ]]; then
 fi
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-NAS_ROOT="${LOM_NAS_ROOT:-$HOME/lom-data}"
+NAS_ROOT="${MBORL_DATA_ROOT:-${LOM_NAS_ROOT:-$HOME/mborl-data}}"
 
 export D4RL_DATASET_DIR="$NAS_ROOT/datasets"
 export CUDA_VISIBLE_DEVICES="$GPU_ID"

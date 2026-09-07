@@ -11,7 +11,7 @@
 set -uo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-NAS_ROOT="${LOM_NAS_ROOT:-$HOME/lom-data}"
+NAS_ROOT="${MBORL_DATA_ROOT:-${LOM_NAS_ROOT:-$HOME/mborl-data}}"
 SEEDS="${SEEDS:-0 1 2 3 4}"
 MAX_PARALLEL_PER_GPU="${MAX_PARALLEL_PER_GPU:-1}"
 STDOUT_DIR="$NAS_ROOT/launcher-logs"

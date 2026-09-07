@@ -26,7 +26,7 @@ pixi run check
 pixi run check-data
 
 # 5. 配置 NAS 路径(数据集、日志、checkpoint 全部落在 NAS 上)
-export LOM_NAS_ROOT=/mnt/nas/$USER/lom     # 改成你的 NAS 挂载点
+export MBORL_DATA_ROOT=/mnt/nas/$USER/mborl-data   # 改成你的 NAS 路径(旧名 LOM_NAS_ROOT 仍兼容)
 # 建议写进 ~/.bashrc
 
 # 6. 单个任务训练:pixi run train <env_name> [seed] [gpu_id]
@@ -43,16 +43,19 @@ GPUS="0 1 2 3" pixi run train-all
 
 ```bash
 tmux new -s lom
-export LOM_NAS_ROOT=/mnt/nas/$USER/lom
+export MBORL_DATA_ROOT=/mnt/nas/$USER/mborl-data
 pixi run train-all
 ```
 
-### 二、目录与产物(全部在 `$LOM_NAS_ROOT` 下)
+### 二、目录与产物(全部在 `$MBORL_DATA_ROOT` 下)
+
+`MBORL_DATA_ROOT` 是**所有算法**实验数据的根目录(LOM、MOPO 以及以后复现的其他算法各占一个子目录,共用一份数据集)。早期版本叫 `LOM_NAS_ROOT`,脚本仍然识别这个旧名字,已有的数据目录不需要改名或搬动。
 
 | 路径 | 内容 |
 |---|---|
 | `datasets/` | D4RL 数据集(hdf5,通过 `D4RL_DATASET_DIR` 指向 NAS,只需下载一次) |
 | `runs/<env>_seed<k>_<时间戳>/` | 每次实验的工作目录:`gmm_<env>.pth`(GMM 预训练权重)+ `experiments/.../log.txt`、`progress.csv`(评估曲线) |
+| `mopo-runs/log/<task>/<algo>&.../seed_<k>&.../` | OfflineRL-Kit(MOPO 等)的结果:`record/policy_training_progress.csv`、tensorboard、模型 |
 | `launcher-logs/` | 批量运行时每个任务的 stdout(tqdm 进度等) |
 
 评估指标看 `progress.csv` 里的 `eval/normalized_score`(D4RL 归一化分数,论文表格里报告的就是它,10 个评估 episode 的均值,每 1 万步评估一次)。论文结果为多种子均值,请对每个任务的最终 normalized score 跨种子取平均后与论文 Table 1 对比。
@@ -95,7 +98,7 @@ pixi run train-mopo halfcheetah-medium-replay-v2 1 0
 pixi run train-all-mopo
 ```
 
-每个任务的 rollout-length / penalty-coef 已按 OfflineRL-Kit 的推荐值写进 `scripts/train_mopo.sh`,无需手动指定。日志(csv + tensorboard)与模型写入 `$LOM_NAS_ROOT/mopo-runs/log/<task>/mopo&.../`,评估指标为 `eval/normalized_episode_reward`。OfflineRL-Kit 在 d4rl v2 上的 MOPO 参考结果(可用于和你自己的复现对照):halfcheetah-medium 72.4±4.2、hopper-medium 62.8±38.1、walker2d-medium 84.1±3.2 等,完整表格见其 README。
+每个任务的 rollout-length / penalty-coef 已按 OfflineRL-Kit 的推荐值写进 `scripts/train_mopo.sh`,无需手动指定。日志(csv + tensorboard)与模型写入 `$MBORL_DATA_ROOT/mopo-runs/log/<task>/mopo&.../`,评估指标为 `eval/normalized_episode_reward`。OfflineRL-Kit 在 d4rl v2 上的 MOPO 参考结果(可用于和你自己的复现对照):halfcheetah-medium 72.4±4.2、hopper-medium 62.8±38.1、walker2d-medium 84.1±3.2 等,完整表格见其 README。
 
 OfflineRL-Kit 同时提供 COMBO、RAMBO、MOBILE、CQL、IQL、TD3+BC、EDAC 等实现(`OfflineRL-Kit/run_example/`),做 model-based 对比实验时可以直接按 `train_mopo.sh` 的模式扩展。
 
@@ -111,8 +114,8 @@ python scripts/summarize_results.py --algo combo   # 其他 OfflineRL-Kit 算法
 
 ### 六、通用方法:复现其他离线 RL 算法时怎么做
 
-- **调用 D4RL**:`import gym, d4rl` 后 `env = gym.make("hopper-medium-v2")`;`d4rl.qlearning_dataset(env)` 返回 `observations / actions / rewards / next_observations / terminals` 五个 numpy 数组(model-based 算法请用 OfflineRL-Kit 的 `offlinerlkit.utils.load_dataset.qlearning_dataset`,它修正了 `next_observations` 在轨迹边界处的错位);评估分数用 `env.get_normalized_score(return) * 100`。数据集只需下载一次,位置由 `D4RL_DATASET_DIR` 决定(本仓库脚本统一指向 `$LOM_NAS_ROOT/datasets`)。
-- **存数据**:算法代码放代码仓库(git 管理),实验产物统一写到 `$LOM_NAS_ROOT/<算法>-runs/`,每次运行一个带任务名、种子、时间戳的目录,内含逐次评估的 csv + 最终模型。汇总脚本对任何遵循"目录名含 seed、csv 含归一化分数列"的布局都容易扩展。
+- **调用 D4RL**:`import gym, d4rl` 后 `env = gym.make("hopper-medium-v2")`;`d4rl.qlearning_dataset(env)` 返回 `observations / actions / rewards / next_observations / terminals` 五个 numpy 数组(model-based 算法请用 OfflineRL-Kit 的 `offlinerlkit.utils.load_dataset.qlearning_dataset`,它修正了 `next_observations` 在轨迹边界处的错位);评估分数用 `env.get_normalized_score(return) * 100`。数据集只需下载一次,位置由 `D4RL_DATASET_DIR` 决定(本仓库脚本统一指向 `$MBORL_DATA_ROOT/datasets`)。
+- **存数据**:算法代码放代码仓库(git 管理),实验产物统一写到 `$MBORL_DATA_ROOT/<算法>-runs/`,每次运行一个带任务名、种子、时间戳的目录,内含逐次评估的 csv + 最终模型。汇总脚本对任何遵循"目录名含 seed、csv 含归一化分数列"的布局都容易扩展。
 - **结果口径**:一律报告"最后 10 次评估均值,N 个种子的 mean ± std",与论文对齐;不同算法要在同一组任务、同样的种子数量、同样的评估 episode 数下比较。
 - **wandb**:LOM 自带(`--enable_wandb 1`);OfflineRL-Kit 只有 tensorboard/csv,需要 wandb 时在 `run_*.py` 里 `wandb.init(project=..., config=vars(args))`,并在 `Logger` 之外把每个 epoch 的 `eval/*` 用 `wandb.log` 上传即可(约 10 行改动)。
 

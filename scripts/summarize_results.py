@@ -176,7 +176,10 @@ def main():
                         help="override the log root (default: derived from $LOM_NAS_ROOT)")
     args = parser.parse_args()
 
-    nas_root = os.environ.get("LOM_NAS_ROOT", os.path.expanduser("~/lom-data"))
+    # MBORL_DATA_ROOT is the generic name; LOM_NAS_ROOT is kept for backwards compatibility.
+    nas_root = (os.environ.get("MBORL_DATA_ROOT")
+                or os.environ.get("LOM_NAS_ROOT")
+                or os.path.expanduser("~/mborl-data"))
     algo = args.algo.lower()
     if algo == "lom":
         root = args.log_dir or os.path.join(nas_root, "runs")
