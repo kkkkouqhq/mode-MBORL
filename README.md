@@ -99,7 +99,24 @@ pixi run train-all-mopo
 
 OfflineRL-Kit 同时提供 COMBO、RAMBO、MOBILE、CQL、IQL、TD3+BC、EDAC 等实现(`OfflineRL-Kit/run_example/`),做 model-based 对比实验时可以直接按 `train_mopo.sh` 的模式扩展。
 
-### 六、文件说明
+结果查看:
+
+```bash
+pixi run summarize-mopo        # 多种子汇总,与 OfflineRL-Kit 的参考分数对照
+pixi run tensorboard           # 训练曲线(浏览器打开 http://<服务器>:6006)
+python scripts/summarize_results.py --algo combo   # 其他 OfflineRL-Kit 算法同理
+```
+
+**和 LOM 对比时的口径**:两者都用 D4RL v2 数据集、`get_normalized_score` 归一化、每次评估 10 个 episode、取最后 10 次评估的均值、4 个种子,可直接同表比较。注意 OfflineRL-Kit 只为 medium / medium-replay / medium-expert 共 9 个任务提供了调好的 MOPO 超参;expert 与 full-replay 任务需要自行调 `--penalty-coef` 和 `--rollout-length`,否则对比表只能覆盖 9 个重叠任务。MOPO 默认训练 3000 epoch × 1000 步(3M 梯度步,model-based 方法的惯例),比 LOM 的 1M 步长,写报告时注明即可。
+
+### 六、通用方法:复现其他离线 RL 算法时怎么做
+
+- **调用 D4RL**:`import gym, d4rl` 后 `env = gym.make("hopper-medium-v2")`;`d4rl.qlearning_dataset(env)` 返回 `observations / actions / rewards / next_observations / terminals` 五个 numpy 数组(model-based 算法请用 OfflineRL-Kit 的 `offlinerlkit.utils.load_dataset.qlearning_dataset`,它修正了 `next_observations` 在轨迹边界处的错位);评估分数用 `env.get_normalized_score(return) * 100`。数据集只需下载一次,位置由 `D4RL_DATASET_DIR` 决定(本仓库脚本统一指向 `$LOM_NAS_ROOT/datasets`)。
+- **存数据**:算法代码放代码仓库(git 管理),实验产物统一写到 `$LOM_NAS_ROOT/<算法>-runs/`,每次运行一个带任务名、种子、时间戳的目录,内含逐次评估的 csv + 最终模型。汇总脚本对任何遵循"目录名含 seed、csv 含归一化分数列"的布局都容易扩展。
+- **结果口径**:一律报告"最后 10 次评估均值,N 个种子的 mean ± std",与论文对齐;不同算法要在同一组任务、同样的种子数量、同样的评估 episode 数下比较。
+- **wandb**:LOM 自带(`--enable_wandb 1`);OfflineRL-Kit 只有 tensorboard/csv,需要 wandb 时在 `run_*.py` 里 `wandb.init(project=..., config=vars(args))`,并在 `Logger` 之外把每个 epoch 的 `eval/*` 用 `wandb.log` 上传即可(约 10 行改动)。
+
+### 七、文件说明
 
 - `pixi.toml` / `pixi.lock` — 锁定的环境定义(提交 lock 文件保证跨机器一致);
 - `scripts/setup.sh` — 一次性初始化(MuJoCo 210 / LOM 源码 / d4rl);
@@ -107,5 +124,6 @@ OfflineRL-Kit 同时提供 COMBO、RAMBO、MOBILE、CQL、IQL、TD3+BC、EDAC �
 - `scripts/train_one.sh` — LOM 单任务训练,产物写入 NAS;
 - `scripts/run_all.sh` — LOM 多任务多种子批量复现,按 GPU 轮询分发;
 - `scripts/train_mopo.sh` / `scripts/run_all_mopo.sh` — MOPO 对应的单任务 / 批量脚本(含每任务超参);
+- `scripts/summarize_results.py` — 多种子结果汇总,支持 LOM 与任意 OfflineRL-Kit 算法,内置论文/基准参考分数;
 - `LOM/` — setup 时克隆的 LOM 官方代码(已 gitignore,固定在 commit `e7cf8a3`);
 - `OfflineRL-Kit/` — setup 时克隆的 model-based 基线库(已 gitignore,固定在 commit `951302e`)。
