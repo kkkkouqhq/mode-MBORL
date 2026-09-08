@@ -183,10 +183,18 @@ def main():
     algo = args.algo.lower()
     if algo == "lom":
         root = args.log_dir or os.path.join(nas_root, "runs")
+    else:
+        root = args.log_dir or os.path.join(nas_root, "mopo-runs", "log")
+    print(f"reading logs from: {root}")
+    if not os.path.isdir(root):
+        print(f"WARNING: {root} does not exist. Results are written to the data root that was\n"
+              "         exported when training was launched (MBORL_DATA_ROOT / LOM_NAS_ROOT).\n"
+              "         Export the same value here, or pass --log-dir explicitly.")
+
+    if algo == "lom":
         results, full = collect_lom(root)
         print_table(results, LOM_PAPER, full, "LOM vs. paper Table 1 (ICLR 2025)")
     else:
-        root = args.log_dir or os.path.join(nas_root, "mopo-runs", "log")
         results, full = collect_orlkit(root, algo)
         ref = ORLKIT_REF.get(algo, {})
         note = "OfflineRL-Kit README benchmark" if ref else "no reference available"
