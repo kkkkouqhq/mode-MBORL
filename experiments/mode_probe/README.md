@@ -187,6 +187,16 @@ PROBE_DEVICE=cuda bash experiments/mode_probe/run_d4rl.sh \
   hopper-medium-expert-v2 runs/d4rl-hopper-me
 ```
 
+多任务 x 多 seed 的批量入口（按 GPU 轮转分配，可中断后用同一命令续跑）：
+
+```bash
+export MBORL_DATA_ROOT=/path/to/nas/mborl-data          # 结果写到 $MBORL_DATA_ROOT/mode-probe-runs
+PROBE_PYTHON=/path/to/.pixi/envs/default/bin/python \
+  bash experiments/mode_probe/run_all_d4rl.sh          # 默认 6 个 medium-expert/medium-replay 任务 x 5 seeds
+ENVS="hopper-medium-replay-v2" SEEDS="0" EVAL_ARGS="--horizons 1 --eval-episodes 2" \
+  bash experiments/mode_probe/run_all_d4rl.sh          # 先用这种小配置做冒烟
+```
+
 `--horizons 0` 是共享行为 FQE 的无模型评分对照，**不是官方 LOM 复现**。
 要宣称优于 LOM，仍需独立运行官方实现并对齐数据、评估和训练预算。
 这里也没有声称完整复现 MOPP/CBOP。
