@@ -197,6 +197,9 @@ ENVS="hopper-medium-replay-v2" SEEDS="0" EVAL_ARGS="--horizons 1 --eval-episodes
   bash experiments/mode_probe/run_all_d4rl.sh          # 先用这种小配置做冒烟
 ```
 
+冒烟时若缩减 `--candidates`，需保持 `candidates >= 2 * modes`（默认 `--modes 5` 即至少 10），否则 `mode_lcb` 会报错中止。
+某个 (task, seed) 失败时其 `evaluation/` 会被改名为 `evaluation.failed.<时间>` 并留下 `FAILED` 标记，不会进入汇总；修复后用同一命令重跑即可。
+
 `--horizons 0` 是共享行为 FQE 的无模型评分对照，**不是官方 LOM 复现**。
 要宣称优于 LOM，仍需独立运行官方实现并对齐数据、评估和训练预算。
 这里也没有声称完整复现 MOPP/CBOP。

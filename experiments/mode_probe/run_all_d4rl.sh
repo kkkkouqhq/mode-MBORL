@@ -92,6 +92,8 @@ run_seed() {
     data="$RUN_ROOT/$env/data.npz"
     seed_dir="$RUN_ROOT/$env/seed_$seed"
     export CUDA_VISIBLE_DEVICES="$gpu"
+    mkdir -p "$seed_dir"
+    rm -f "$seed_dir/FAILED"
 
     if [ -f "$seed_dir/bundle.pt" ]; then
         echo ">>> bundle.pt exists, skipping train"
@@ -99,7 +101,7 @@ run_seed() {
         "$PROBE_PYTHON" -m experiments.mode_probe train \
             --data "$data" --env-key "$key" \
             --output "$seed_dir/bundle.pt" --seed "$seed" --device "$PROBE_DEVICE" \
-            $TRAIN_ARGS || return 1
+            $TRAIN_ARGS || { echo "train failed" > "$seed_dir/FAILED"; return 1; }
     fi
 
     if [ -f "$seed_dir/evaluation/episodes.jsonl" ]; then
@@ -107,9 +109,15 @@ run_seed() {
     else
         # evaluate refuses to overwrite; clear a half-written directory first
         rm -rf "$seed_dir/evaluation"
-        "$PROBE_PYTHON" -m experiments.mode_probe evaluate \
-            --checkpoint "$seed_dir/bundle.pt" --env "$env" --device "$PROBE_DEVICE" \
-            --output "$seed_dir/evaluation" $EVAL_ARGS || return 1
+        if ! "$PROBE_PYTHON" -m experiments.mode_probe evaluate \
+                --checkpoint "$seed_dir/bundle.pt" --env "$env" --device "$PROBE_DEVICE" \
+                --output "$seed_dir/evaluation" $EVAL_ARGS; then
+            # episodes.jsonl is flushed per episode, so a crash mid-way leaves a
+            # partial file. Keep it for inspection but never summarize/resume it.
+            mv "$seed_dir/evaluation" "$seed_dir/evaluation.failed.$(date +%Y%m%d_%H%M%S)"
+            echo "evaluate failed" > "$seed_dir/FAILED"
+            return 1
+        fi
     fi
 }
 
@@ -131,6 +139,17 @@ for seed in $SEEDS; do
     done
 done
 wait
+
+failed=()
+for env in $ENVS; do
+    for seed in $SEEDS; do
+        [ -f "$RUN_ROOT/$env/seed_$seed/FAILED" ] && failed+=("$env seed $seed ($(cat "$RUN_ROOT/$env/seed_$seed/FAILED"))")
+    done
+done
+if [ "${#failed[@]}" -gt 0 ]; then
+    echo ">>> ${#failed[@]} job(s) FAILED (see $LOG_DIR/<task>_seed<k>.log):" >&2
+    printf '    %s\n' "${failed[@]}" >&2
+fi
 
 # Stage 3: paired per-task summary over all seeds that finished.
 for env in $ENVS; do
