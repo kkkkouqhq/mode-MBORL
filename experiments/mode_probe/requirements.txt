@@ -1,0 +1,7 @@
+numpy>=1.24
+torch>=2.1
+h5py>=3.8
+matplotlib>=3.7
+pytest>=7
+# For legacy D4RL evaluation, install Gym/D4RL/MuJoCo in a separate compatible
+# Linux environment. They are intentionally NOT needed for toy tests or HDF5 import.
