@@ -18,7 +18,7 @@ cd /path/to/mode-MBORL-exp
 export MBORL_DATA_ROOT=/path/to/nas/mborl-data PROBE_PYTHON=python
 
 GPUS="2 3" MAX_PARALLEL_PER_GPU=3 bash experiments/mode_probe/gates/run_penalty_sweep.sh
-# 默认: 6 任务 x seeds "0 1 2" x PENALTIES "0 0.1 0.3 1 3", HORIZON=5, 每臂 20 episodes
+# 默认: 6 任务 x seeds "0 1 2" x PENALTIES "0 0.3 1 3 10 30", HORIZON=5, 每臂 20 episodes
 ```
 
 输出在 `$MBORL_DATA_ROOT/mode-probe-gates/penalty-sweep/`，结束时自动打印并保存
