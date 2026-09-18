@@ -1,0 +1,338 @@
+"""Gate 2 diagnostics: is the fitted MDN's mode structure real, consistent and decision-relevant?
+
+Reads a trained bundle.pt and the data.npz it was trained on. Nothing is trained
+or modified. Four groups of numbers:
+
+1. Per-state multimodality of the behavior MDN:
+   effective number of modes exp(H(alpha(s))), share of states with >= 2 active
+   components, and the dominant-component weight.
+2. Component overlap: Bhattacharyya coefficient between components in pre-tanh
+   action space (1 = identical Gaussians, 0 = disjoint). Heavily overlapping
+   active components mean the "modes" are fitting artifacts, not behaviors.
+3. Mode identity along trajectories: responsibility argmax persistence at lag 1
+   and lag 10 versus the chance level implied by the marginal frequencies, and
+   the mean run length. Low persistence means "commit to component u for H
+   steps" is undefined for this MDN.
+4. Episode-level label recovery: each episode is assigned to the component with
+   the highest mean responsibility. Per-component episode counts and mean
+   returns are reported; on datasets with a bimodal return distribution
+   (medium-expert) the episodes are also labeled by 2-means on returns and the
+   purity / NMI of the MDN partition against that label is reported.
+
+Also reports the ensemble uncertainty scale (state_unc, reward_unc as used by
+the planner penalty) relative to the reward scale, to calibrate the penalty sweep.
+
+Usage (from the repository root, inside the D4RL pixi environment):
+    python -m experiments.mode_probe.gates.diagnose \
+        --runs-root $MBORL_DATA_ROOT/mode-probe-runs --output $MBORL_DATA_ROOT/mode-probe-gates/diagnose
+    python -m experiments.mode_probe.gates.diagnose \
+        --bundle runs/x/seed_0/bundle.pt --data runs/x/data.npz --output runs/x/seed_0/diagnose
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import math
+from pathlib import Path
+
+import numpy as np
+import torch
+
+from ..data import file_sha256, load_data
+from ..train import load_bundle
+
+
+def _chunks(n, size):
+    for start in range(0, n, size):
+        yield slice(start, min(n, start + size))
+
+
+@torch.no_grad()
+def responsibilities(behavior, states, actions, chunk=8192):
+    """Soft posterior p(u | s, a) under the tanh-GMM (tanh Jacobian cancels across u)."""
+    out = []
+    for sl in _chunks(len(states), chunk):
+        alpha, mu, std = behavior.components(states[sl])
+        latent = torch.atanh(actions[sl].clamp(-1 + 1e-5, 1 - 1e-5)).unsqueeze(1)
+        comp = (-.5 * ((latent - mu) / std).square() - std.log()).sum(-1)
+        out.append((alpha.clamp_min(1e-12).log() + comp).softmax(-1))
+    return torch.cat(out)
+
+
+@torch.no_grad()
+def mixture_stats(behavior, states, active_threshold, chunk=8192):
+    eff, n_active, dominant, overlap_w, overlap_max = [], [], [], [], []
+    for sl in _chunks(len(states), chunk):
+        alpha, mu, std = behavior.components(states[sl])
+        var = std.square()
+        entropy = -(alpha * alpha.clamp_min(1e-12).log()).sum(-1)
+        eff.append(entropy.exp())
+        active = alpha >= active_threshold
+        n_active.append(active.sum(-1))
+        dominant.append(alpha.max(-1).values)
+        # Pairwise Bhattacharyya coefficient of diagonal Gaussians, all pairs i<j.
+        M = alpha.shape[1]
+        i, j = torch.triu_indices(M, M, offset=1, device=alpha.device)
+        v_avg = .5 * (var[:, i] + var[:, j])
+        db = (.125 * (mu[:, i] - mu[:, j]).square() / v_avg
+              + .5 * (v_avg.log() - .5 * (var[:, i].log() + var[:, j].log()))).sum(-1)
+        bc = (-db).exp()                                   # (B, pairs)
+        w = alpha[:, i] * alpha[:, j]
+        overlap_w.append((w * bc).sum(-1) / w.sum(-1).clamp_min(1e-12))
+        both_active = active[:, i] & active[:, j]
+        bc_active = torch.where(both_active, bc, torch.zeros_like(bc))
+        overlap_max.append(bc_active.max(-1).values)       # 0 when < 2 active components
+    cat = lambda xs: torch.cat(xs).cpu().numpy()
+    return dict(eff_modes=cat(eff), n_active=cat(n_active), dominant=cat(dominant),
+                overlap_weighted=cat(overlap_w), overlap_max_active=cat(overlap_max))
+
+
+def persistence(labels, episode_ids, lag):
+    same_episode = episode_ids[lag:] == episode_ids[:-lag]
+    if not same_episode.any():
+        return float('nan')
+    return float((labels[lag:] == labels[:-lag])[same_episode].mean())
+
+
+def chance_level(labels, modes):
+    freq = np.bincount(labels, minlength=modes) / len(labels)
+    return float((freq ** 2).sum())
+
+
+def mean_run_length(labels, episode_ids):
+    boundary = np.ones(len(labels), dtype=bool)
+    boundary[1:] = (labels[1:] != labels[:-1]) | (episode_ids[1:] != episode_ids[:-1])
+    return float(len(labels) / max(1, boundary.sum()))
+
+
+def two_means_1d(values, iters=100):
+    lo, hi = np.percentile(values, 10), np.percentile(values, 90)
+    centers = np.array([lo, hi], dtype=float)
+    for _ in range(iters):
+        label = (np.abs(values - centers[1]) < np.abs(values - centers[0])).astype(int)
+        new = np.array([values[label == k].mean() if (label == k).any() else centers[k] for k in (0, 1)])
+        if np.allclose(new, centers):
+            break
+        centers = new
+    return label, centers
+
+
+def purity_and_nmi(pred, truth):
+    n = len(pred)
+    table = np.zeros((pred.max() + 1, truth.max() + 1))
+    for p, t in zip(pred, truth):
+        table[p, t] += 1
+    purity = table.max(1).sum() / n
+    pi, pj = table.sum(1) / n, table.sum(0) / n
+    pij = table / n
+    nz = pij > 0
+    mi = (pij[nz] * np.log(pij[nz] / (pi[:, None] * pj[None, :])[nz])).sum()
+    h = lambda p: -(p[p > 0] * np.log(p[p > 0])).sum()
+    denom = .5 * (h(pi) + h(pj))
+    return float(purity), float(mi / denom if denom > 0 else 0.)
+
+
+@torch.no_grad()
+def uncertainty_scale(dyn, behavior, states, actions, generator, chunk=8192):
+    s_data, r_data, s_pol, r_pol = [], [], [], []
+    for sl in _chunks(len(states), chunk):
+        s = states[sl]
+        for a, (s_out, r_out) in ((actions[sl], (s_data, r_data)), (behavior.sample(s, generator), (s_pol, r_pol))):
+            mus, _ = dyn.predictions(s, a)
+            s_out.append((mus[:, :, :-1].std(0, unbiased=False) / dyn.state_std).norm(dim=-1))
+            r_out.append(mus[:, :, -1].std(0, unbiased=False))
+    q = lambda xs: _summ(torch.cat(xs).cpu().numpy())
+    return dict(state_unc_data_actions=q(s_data), reward_unc_data_actions=q(r_data),
+                state_unc_behavior_actions=q(s_pol), reward_unc_behavior_actions=q(r_pol))
+
+
+def _summ(x):
+    x = np.asarray(x, dtype=float)
+    return dict(mean=float(x.mean()), p50=float(np.percentile(x, 50)), p90=float(np.percentile(x, 90)),
+                p99=float(np.percentile(x, 99)))
+
+
+def diagnose(bundle_path, data_path, output, *, device='cpu', max_states=200000, active_threshold=.01,
+             label_by_return=None, seed=0):
+    behavior, dyn, critic, ckpt = load_bundle(bundle_path, device)
+    data, meta = load_data(data_path)
+    if ckpt['data_sha256'] != file_sha256(data_path):
+        raise ValueError('bundle.pt was not trained on this data.npz (sha256 mismatch).')
+    modes = behavior.modes
+    obs = torch.as_tensor(data['observations'], device=device)
+    act = torch.as_tensor(data['actions'], device=device)
+    episode_ids = data['episode_ids']
+    n = len(obs)
+    rng = np.random.default_rng(seed)
+    sub = np.sort(rng.choice(n, min(n, max_states), replace=False))
+    sub_t = torch.as_tensor(sub, device=device)
+
+    # 1 + 2: per-state mixture structure on a state subsample.
+    mix = mixture_stats(behavior, obs[sub_t], active_threshold)
+
+    # 3: responsibilities on ALL transitions (needed for trajectory order).
+    resp = responsibilities(behavior, obs, act)
+    hard = resp.argmax(-1).cpu().numpy()
+    freq = np.bincount(hard, minlength=modes) / n
+
+    # 4: episode-level partition.
+    uniq, inverse = np.unique(episode_ids, return_inverse=True)
+    n_ep = len(uniq)
+    ep_resp = np.zeros((n_ep, modes))
+    np.add.at(ep_resp, inverse, resp.cpu().numpy())
+    ep_count = np.bincount(inverse, minlength=n_ep)
+    ep_resp /= ep_count[:, None]
+    ep_label = ep_resp.argmax(-1)
+    ep_return = np.zeros(n_ep)
+    np.add.at(ep_return, inverse, data['rewards'])
+    components = []
+    for u in range(modes):
+        sel = ep_label == u
+        components.append(dict(component=u, transition_share=float(freq[u]), episodes=int(sel.sum()),
+                               mean_episode_return=float(ep_return[sel].mean()) if sel.any() else None,
+                               std_episode_return=float(ep_return[sel].std()) if sel.sum() > 1 else None))
+    task = str(meta.get('source_env', meta.get('source_file', '')))
+    if label_by_return is None:
+        label_by_return = 'medium-expert' in task
+    recovery = None
+    if label_by_return:
+        truth, centers = two_means_1d(ep_return)
+        purity, nmi = purity_and_nmi(ep_label, truth)
+        # Best achievable purity of a 2-way partition is 1; majority class is the trivial baseline.
+        recovery = dict(return_centers=centers.tolist(), high_return_share=float(truth.mean()),
+                        majority_baseline_purity=float(max(truth.mean(), 1 - truth.mean())),
+                        mdn_partition_purity=purity, mdn_partition_nmi=nmi,
+                        per_component_high_return_share=[
+                            float(truth[ep_label == u].mean()) if (ep_label == u).any() else None for u in range(modes)])
+
+    g = torch.Generator(device=device).manual_seed(seed)
+    unc = uncertainty_scale(dyn, behavior, obs[sub_t], act[sub_t], g)
+
+    report = dict(
+        bundle=str(bundle_path), data=str(data_path), task=task, seed=int(ckpt['config']['seed']), modes=modes,
+        transitions=int(n), episodes=int(n_ep), states_subsampled=int(len(sub)), active_threshold=active_threshold,
+        multimodality=dict(
+            effective_modes=_summ(mix['eff_modes']),
+            share_states_ge2_active=float((mix['n_active'] >= 2).mean()),
+            share_states_ge2_active_at_0p1=None,  # filled below
+            dominant_weight=_summ(mix['dominant'])),
+        overlap=dict(
+            weighted_pairwise_bhattacharyya=_summ(mix['overlap_weighted']),
+            max_bhattacharyya_among_active_pairs=_summ(mix['overlap_max_active']),
+            share_states_with_active_pair_bc_gt_0p5=float((mix['overlap_max_active'] > .5).mean())),
+        persistence=dict(
+            marginal_component_frequency=freq.tolist(),
+            lag1=persistence(hard, episode_ids, 1), lag10=persistence(hard, episode_ids, 10),
+            chance=chance_level(hard, modes), mean_run_length=mean_run_length(hard, episode_ids),
+            mean_max_responsibility=float(resp.max(-1).values.mean())),
+        episode_partition=components,
+        label_recovery=recovery,
+        uncertainty=dict(**unc, reward_abs_mean=float(np.abs(data['rewards']).mean()),
+                         reward_std=float(data['rewards'].std())),
+    )
+    # A second, stricter activity threshold to show sensitivity.
+    with torch.no_grad():
+        strict = mixture_stats(behavior, obs[sub_t], .1)
+    report['multimodality']['share_states_ge2_active_at_0p1'] = float((strict['n_active'] >= 2).mean())
+
+    output = Path(output)
+    output.mkdir(parents=True, exist_ok=True)
+    (output / 'diagnose.json').write_text(json.dumps(report, indent=2), encoding='utf-8')
+    return report
+
+
+def print_report(r):
+    m, o, p, u = r['multimodality'], r['overlap'], r['persistence'], r['uncertainty']
+    print(f"\n### {r['task']} seed {r['seed']}  ({r['transitions']} transitions, {r['episodes']} episodes, M={r['modes']})")
+    print(f"  effective modes exp(H(alpha)): mean {m['effective_modes']['mean']:.2f}  p50 {m['effective_modes']['p50']:.2f}  p90 {m['effective_modes']['p90']:.2f}")
+    print(f"  states with >=2 active comps : {m['share_states_ge2_active']:.1%} (alpha>={r['active_threshold']}),  "
+          f"{m['share_states_ge2_active_at_0p1']:.1%} (alpha>=0.1);  dominant weight mean {m['dominant_weight']['mean']:.2f}")
+    print(f"  Bhattacharyya overlap        : weighted mean {o['weighted_pairwise_bhattacharyya']['mean']:.2f};  "
+          f"max among active pairs mean {o['max_bhattacharyya_among_active_pairs']['mean']:.2f};  "
+          f"states with an active pair BC>0.5: {o['share_states_with_active_pair_bc_gt_0p5']:.1%}")
+    print(f"  responsibility persistence   : lag1 {p['lag1']:.3f}  lag10 {p['lag10']:.3f}  chance {p['chance']:.3f}  "
+          f"mean run length {p['mean_run_length']:.1f} steps;  mean max-responsibility {p['mean_max_responsibility']:.2f}")
+    print(f"  component share (transitions): " + " ".join(f"{f:.2f}" for f in p['marginal_component_frequency']))
+    print("  episode partition            : " + "; ".join(
+        f"u{c['component']}: {c['episodes']} ep, return {c['mean_episode_return']:.0f}" if c['mean_episode_return'] is not None
+        else f"u{c['component']}: 0 ep" for c in r['episode_partition']))
+    if r['label_recovery']:
+        lr = r['label_recovery']
+        print(f"  medium/expert recovery       : return centers {lr['return_centers'][0]:.0f} / {lr['return_centers'][1]:.0f}, "
+              f"high-return share {lr['high_return_share']:.2f};  MDN partition purity {lr['mdn_partition_purity']:.3f} "
+              f"(majority baseline {lr['majority_baseline_purity']:.3f}), NMI {lr['mdn_partition_nmi']:.3f}")
+        print(f"    high-return share per component: " + " ".join(
+            f"{x:.2f}" if x is not None else "-" for x in lr['per_component_high_return_share']))
+    sd, sp = u['state_unc_data_actions'], u['state_unc_behavior_actions']
+    print(f"  uncertainty scale            : state_unc mean {sd['mean']:.3f} (data a) / {sp['mean']:.3f} (behavior a), p90 {sd['p90']:.3f};  "
+          f"reward_unc mean {u['reward_unc_data_actions']['mean']:.3f};  |r| mean {u['reward_abs_mean']:.3f}")
+    print(f"    => state_penalty=1 removes ~{sd['mean'] / max(u['reward_abs_mean'], 1e-9):.1%} of mean |reward| per step on data actions")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    single = parser.add_argument_group('single bundle')
+    single.add_argument('--bundle')
+    single.add_argument('--data')
+    batch = parser.add_argument_group('batch over run_all_d4rl.sh output')
+    batch.add_argument('--runs-root', help='<root>/<task>/data.npz and <root>/<task>/seed_<k>/bundle.pt')
+    batch.add_argument('--tasks', nargs='*', default=None)
+    batch.add_argument('--seeds', nargs='*', type=int, default=None)
+    parser.add_argument('--output', required=True)
+    parser.add_argument('--device', default='cpu')
+    parser.add_argument('--max-states', type=int, default=200000)
+    parser.add_argument('--active-threshold', type=float, default=.01,
+                        help='alpha threshold for an "active" component (planner default min_mode_weight)')
+    parser.add_argument('--label-by-return', action='store_true',
+                        help='force the 2-means return labeling (default: only for *medium-expert* tasks)')
+    args = parser.parse_args()
+    torch.set_num_threads(max(1, torch.get_num_threads()))
+
+    jobs = []
+    if args.bundle:
+        if not args.data:
+            parser.error('--bundle requires --data')
+        jobs.append((Path(args.bundle), Path(args.data), Path(args.output)))
+    elif args.runs_root:
+        root = Path(args.runs_root)
+        tasks = args.tasks or sorted(p.name for p in root.iterdir() if (p / 'data.npz').exists())
+        for task in tasks:
+            for bundle in sorted((root / task).glob('seed_*/bundle.pt')):
+                seed = int(bundle.parent.name.split('_')[1])
+                if args.seeds is not None and seed not in args.seeds:
+                    continue
+                jobs.append((bundle, root / task / 'data.npz', Path(args.output) / task / bundle.parent.name))
+    else:
+        parser.error('give --bundle/--data or --runs-root')
+
+    reports = []
+    for bundle, data, out in jobs:
+        r = diagnose(bundle, data, out, device=args.device, max_states=args.max_states,
+                     active_threshold=args.active_threshold, label_by_return=args.label_by_return or None)
+        print_report(r)
+        reports.append(r)
+
+    if len(reports) > 1:
+        Path(args.output).mkdir(parents=True, exist_ok=True)
+        (Path(args.output) / 'all.json').write_text(json.dumps(reports, indent=2), encoding='utf-8')
+        print("\n=== mean over seeds ===")
+        print(f"{'task':<30} {'eff.modes':>9} {'>=2act':>7} {'BC(w)':>6} {'BCmax':>6} {'lag1':>6} {'chance':>7} {'run':>6} {'purity':>7} {'NMI':>6} {'unc/|r|':>8}")
+        by_task = {}
+        for r in reports:
+            by_task.setdefault(r['task'], []).append(r)
+        for task, rs in by_task.items():
+            avg = lambda f: np.mean([f(r) for r in rs])
+            lr = [r['label_recovery'] for r in rs if r['label_recovery']]
+            print(f"{task:<30} {avg(lambda r: r['multimodality']['effective_modes']['mean']):>9.2f} "
+                  f"{avg(lambda r: r['multimodality']['share_states_ge2_active']):>7.1%} "
+                  f"{avg(lambda r: r['overlap']['weighted_pairwise_bhattacharyya']['mean']):>6.2f} "
+                  f"{avg(lambda r: r['overlap']['max_bhattacharyya_among_active_pairs']['mean']):>6.2f} "
+                  f"{avg(lambda r: r['persistence']['lag1']):>6.3f} {avg(lambda r: r['persistence']['chance']):>7.3f} "
+                  f"{avg(lambda r: r['persistence']['mean_run_length']):>6.1f} "
+                  + (f"{np.mean([x['mdn_partition_purity'] for x in lr]):>7.3f} {np.mean([x['mdn_partition_nmi'] for x in lr]):>6.3f} "
+                     if lr else f"{'-':>7} {'-':>6} ")
+                  + f"{avg(lambda r: r['uncertainty']['state_unc_data_actions']['mean'] / max(r['uncertainty']['reward_abs_mean'], 1e-9)):>8.2f}")
+
+
+if __name__ == '__main__':
+    main()
