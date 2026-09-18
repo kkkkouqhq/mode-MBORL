@@ -10,13 +10,13 @@
 #
 # Usage (repository root, inside the D4RL pixi environment, PROBE_PYTHON=python):
 #   bash experiments/mode_probe/gates/run_penalty_sweep.sh
-#   PENALTIES="0 0.3 1 3 10" SEEDS="0 1 2" GPUS="2 3" bash experiments/mode_probe/gates/run_penalty_sweep.sh
+#   PENALTIES="0 1 3 10 30 100" SEEDS="0 1 2" GPUS="2 3" bash experiments/mode_probe/gates/run_penalty_sweep.sh
 #
 # Knobs:
 #   RUNS_ROOT     where run_all_d4rl.sh wrote <task>/seed_<k>/bundle.pt (default $MBORL_DATA_ROOT/mode-probe-runs)
 #   SWEEP_ROOT    output root (default $MBORL_DATA_ROOT/mode-probe-gates/penalty-sweep)
 #   ENVS, SEEDS   tasks / pipeline seeds to evaluate (default: 6 tasks, seeds "0 1 2")
-#   PENALTIES     coefficients (default "0 0.1 0.3 1 3")
+#   PENALTIES     coefficients (default "0 0.3 1 3 10 30", log-spaced; see gate-2 uncertainty scale)
 #   PENALTY_KIND  state | reward  (which planner penalty the coefficient applies to; default state)
 #   HORIZON       model horizon for the penalized arm (default 5)
 #   EVAL_ARGS     shared evaluate options (default: --candidates 20 --particles 4 --eval-episodes 20)
@@ -37,7 +37,7 @@ PROBE_PYTHON="${PROBE_PYTHON:-python}"
 PROBE_DEVICE="${PROBE_DEVICE:-cuda}"
 ENVS="${ENVS:-halfcheetah-medium-expert-v2 hopper-medium-expert-v2 walker2d-medium-expert-v2 halfcheetah-medium-replay-v2 hopper-medium-replay-v2 walker2d-medium-replay-v2}"
 SEEDS="${SEEDS:-0 1 2}"
-PENALTIES="${PENALTIES:-0 0.1 0.3 1 3}"
+PENALTIES="${PENALTIES:-0 0.3 1 3 10 30}"
 PENALTY_KIND="${PENALTY_KIND:-state}"
 HORIZON="${HORIZON:-5}"
 METHOD="${METHOD:-mixture_action}"

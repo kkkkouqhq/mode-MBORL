@@ -25,8 +25,8 @@ ARM_RE = re.compile(r'^h(?P<h>\d+)(?:_(?P<kind>state|reward)(?P<coef>[\d.eE+-]+)
 
 
 def load(sweep_root):
-    """{task: {arm: {seed: mean normalized score}}} plus arm metadata."""
-    table, arms, metric = defaultdict(lambda: defaultdict(dict)), {}, 'normalized_score'
+    """{task: {arm: {seed: mean normalized score}}}, {task: {arm: {seed: n_episodes}}}, arm metadata, metric."""
+    table, episodes, arms, metric = defaultdict(lambda: defaultdict(dict)), defaultdict(lambda: defaultdict(dict)), {}, 'normalized_score'
     for path in sorted(Path(sweep_root).glob('*/seed_*/*/episodes.jsonl')):
         arm = path.parent.name
         m = ARM_RE.match(arm)
@@ -40,8 +40,9 @@ def load(sweep_root):
         if not scores:
             continue
         table[task][arm][seed] = float(np.mean(scores))
+        episodes[task][arm][seed] = len(scores)
         arms[arm] = (int(m['h']), m['kind'], float(m['coef']) if m['coef'] is not None else None)
-    return table, arms, metric
+    return table, episodes, arms, metric
 
 
 def bootstrap_ci(values, n=5000, seed=2026):
@@ -60,46 +61,59 @@ def main():
     parser.add_argument('--control', default='h0')
     args = parser.parse_args()
 
-    table, arms, metric = load(args.sweep_root)
+    table, episodes, arms, metric = load(args.sweep_root)
     if not table:
         raise SystemExit(f'no episodes.jsonl under {args.sweep_root}')
     treatment_arms = sorted((a for a in arms if a != args.control and (args.horizon is None or arms[a][0] == args.horizon)),
                             key=lambda a: (arms[a][0], arms[a][2] if arms[a][2] is not None else -1))
     tasks = sorted(table)
+    # An arm still being evaluated has fewer episodes than the largest finished one;
+    # its mean covers only the first episodes and is NOT comparable yet.
+    full_episodes = max(n for t in episodes.values() for a in t.values() for n in a.values())
+    complete = lambda task, arm: all(n >= full_episodes for n in episodes[task][arm].values())
+    incomplete_any = False
 
-    print(f"control: {args.control} (model-free critic argmax).  cells: seed-mean {metric}  (paired diff vs control)  [n seeds]")
-    header = f"{'task':<30} {args.control:>10} " + " ".join(f"{a:>22}" for a in treatment_arms)
+    print(f"control: {args.control} (model-free critic argmax).  cells: seed-mean {metric}  (paired diff vs control)  [n seeds]"
+          f"   '!' = still running (< {full_episodes} episodes), ignore")
+    header = f"{'task':<30} {args.control:>11} " + " ".join(f"{a:>23}" for a in treatment_arms)
     print(header)
     print('-' * len(header))
     wins = defaultdict(int)
     diffs_by_arm = defaultdict(list)
     for task in tasks:
         control = table[task].get(args.control, {})
-        line = f"{task:<30} " + (f"{np.mean(list(control.values())):>10.1f}" if control else f"{'-':>10}")
+        control_ok = bool(control) and complete(task, args.control)
+        incomplete_any |= bool(control) and not control_ok
+        line = f"{task:<30} " + (f"{np.mean(list(control.values())):>10.1f}{'' if control_ok else '!'}" if control else f"{'-':>11}")
         for arm in treatment_arms:
             runs = table[task].get(arm, {})
             common = sorted(set(runs) & set(control))
             if not runs:
-                line += f" {'-':>22}"
+                line += f" {'-':>23}"
                 continue
             mean = np.mean(list(runs.values()))
-            if common:
+            ok = complete(task, arm) and control_ok
+            incomplete_any |= not ok
+            flag = '' if ok else '!'
+            if common and ok:
                 d = [runs[s] - control[s] for s in common]
                 md = float(np.mean(d))
                 diffs_by_arm[arm].append(md)
                 if md >= 0:
                     wins[arm] += 1
-                line += f" {mean:>8.1f} ({md:>+6.1f}) [{len(common)}]"
+                line += f" {mean:>8.1f} ({md:>+6.1f}) [{len(common)}]{flag:1}"
             else:
-                line += f" {mean:>8.1f} {'(n/a)':>9}    "
+                line += f" {mean:>8.1f} {'(n/a)':>9}    {flag:1}"
         print(line)
     print('-' * len(header))
     line = f"{'mean over tasks':<30} " + f"{np.mean([np.mean(list(table[t][args.control].values())) for t in tasks if args.control in table[t]]):>10.1f}"
     for arm in treatment_arms:
         means = [np.mean(list(table[t][arm].values())) for t in tasks if arm in table[t]]
         d = diffs_by_arm[arm]
-        line += f" {np.mean(means):>8.1f} ({np.mean(d):>+6.1f})    " if means and d else f" {'-':>22}"
+        line += f" {np.mean(means):>8.1f} ({np.mean(d):>+6.1f})     " if means and d else f" {'-':>23}"
     print(line)
+    if incomplete_any:
+        print("\n! some arms are still running: their cells are excluded from the gate counts and paired differences below.")
 
     print("\ngate 1: tasks where arm >= control on the seed-mean (pass if this holds on most tasks for some coefficient)")
     for arm in treatment_arms:
@@ -112,7 +126,7 @@ def main():
         for arm in treatment_arms:
             runs = table[task].get(arm, {})
             common = sorted(set(runs) & set(control))
-            if not common:
+            if not common or not (complete(task, arm) and complete(task, args.control)):
                 continue
             d = [runs[s] - control[s] for s in common]
             ci = bootstrap_ci(d)
