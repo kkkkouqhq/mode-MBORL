@@ -19,6 +19,11 @@ or modified. Four groups of numbers:
    (medium-expert) the episodes are also labeled by 2-means on returns and the
    purity / NMI of the MDN partition against that label is reported.
 
+5. k-step open-loop prediction error on held-out episodes with recorded actions
+   (ensemble-mean rollout error vs. the "no change" baseline, and member error vs.
+   member disagreement, all in standardized state units). error/disagreement >> 1
+   means the ensemble is confidently wrong: bias a disagreement penalty cannot see.
+
 Also reports the ensemble uncertainty scale (state_unc, reward_unc as used by
 the planner penalty) relative to the reward scale, to calibrate the penalty sweep.
 
@@ -152,8 +157,69 @@ def _summ(x):
                 p99=float(np.percentile(x, 99)))
 
 
+def window_starts(episode_ids, dynamics_valid, horizon, allowed_episodes=None):
+    """Indices i such that i..i+horizon-1 lie in one episode with real next states throughout."""
+    n = len(episode_ids)
+    if n < horizon:
+        return np.zeros(0, dtype=np.int64)
+    same = episode_ids[horizon - 1:] == episode_ids[:n - horizon + 1]
+    csum = np.concatenate([[0], np.cumsum(dynamics_valid.astype(np.int64))])
+    all_valid = (csum[horizon:] - csum[:n - horizon + 1]) == horizon
+    ok = same & all_valid
+    if allowed_episodes is not None:
+        ok &= np.isin(episode_ids[:n - horizon + 1], allowed_episodes)
+    return np.flatnonzero(ok)
+
+
+@torch.no_grad()
+def open_loop_error(dyn, obs, act, nxt, rew, starts, horizon, chunk=4096):
+    """k-step open-loop prediction with the RECORDED action sequence (teacher-forced actions, free-running states).
+
+    Two rollouts per window: the ensemble-mean rollout (error) and one free-running
+    rollout per member (disagreement growth). Errors are norms in standardized state
+    units, the same units as the planner's state_unc, so error / disagreement says
+    whether the ensemble is confidently wrong (>> 1) or calibrated (~1).
+    """
+    std = dyn.state_std
+    M = len(dyn.members)
+    errs, naives, diss, merrs, rerrs = ([] for _ in range(5))
+    for sl in _chunks(len(starts), chunk):
+        idx = torch.as_tensor(starts[sl], device=obs.device)
+        x_mean = obs[idx].clone()
+        x_mem = obs[idx].unsqueeze(0).expand(M, -1, -1).clone()
+        e_k, n_k, d_k, me_k, re_k = ([] for _ in range(5))
+        for k in range(horizon):
+            a = act[idx + k]
+            truth = nxt[idx + k]
+            mus, _ = dyn.predictions(x_mean, a)
+            x_mean = x_mean + mus[:, :, :-1].mean(0)
+            re_k.append((mus[:, :, -1].mean(0) - rew[idx + k]).abs())
+            # Free-running per-member rollouts (member m uses its own prediction chain).
+            mus_m = torch.stack([dyn.members[m](torch.cat([(x_mem[m] - dyn.state_mean) / std, a], -1))[0]
+                                 for m in range(M)]) * dyn.target_std + dyn.target_mean
+            x_mem = x_mem + mus_m[:, :, :-1]
+            e_k.append(((x_mean - truth) / std).norm(dim=-1))
+            n_k.append(((obs[idx] - truth) / std).norm(dim=-1))
+            d_k.append((x_mem.std(0, unbiased=False) / std).norm(dim=-1))
+            me_k.append(((x_mem - truth) / std).norm(dim=-1).mean(0))
+        errs.append(torch.stack(e_k)); naives.append(torch.stack(n_k)); diss.append(torch.stack(d_k))
+        merrs.append(torch.stack(me_k)); rerrs.append(torch.stack(re_k))
+    cat = lambda xs: torch.cat(xs, 1).cpu().numpy()
+    err, naive, dis, member_err, rerr = map(cat, (errs, naives, diss, merrs, rerrs))
+    finite = np.isfinite(err).all(0) & np.isfinite(member_err).all(0)
+    return [dict(k=k + 1,
+                 error_mean=float(err[k, finite].mean()), error_p90=float(np.percentile(err[k, finite], 90)),
+                 member_error_mean=float(member_err[k, finite].mean()),
+                 naive_error_mean=float(naive[k, finite].mean()),
+                 error_over_naive=float(err[k, finite].mean() / max(naive[k, finite].mean(), 1e-9)),
+                 disagreement_mean=float(dis[k, finite].mean()),
+                 error_over_disagreement=float(member_err[k, finite].mean() / max(dis[k, finite].mean(), 1e-9)),
+                 reward_mae=float(rerr[k, finite].mean()))
+            for k in range(horizon)], int((~finite).sum())
+
+
 def diagnose(bundle_path, data_path, output, *, device='cpu', max_states=200000, active_threshold=.01,
-             label_by_return=None, seed=0):
+             label_by_return=None, seed=0, open_loop_horizon=5, open_loop_windows=8192):
     behavior, dyn, critic, ckpt = load_bundle(bundle_path, device)
     data, meta = load_data(data_path)
     if ckpt['data_sha256'] != file_sha256(data_path):
@@ -208,6 +274,18 @@ def diagnose(bundle_path, data_path, output, *, device='cpu', max_states=200000,
     g = torch.Generator(device=device).manual_seed(seed)
     unc = uncertainty_scale(dyn, behavior, obs[sub_t], act[sub_t], g)
 
+    # 5: k-step open-loop error on HELD-OUT episodes with recorded actions (model bias, no simulator needed).
+    val_episodes = np.asarray(ckpt.get('validation_episode_ids', []))
+    starts = window_starts(episode_ids, data['dynamics_valid'], open_loop_horizon,
+                           val_episodes if len(val_episodes) else None)
+    open_loop = None
+    if len(starts):
+        starts = np.sort(rng.choice(starts, min(len(starts), open_loop_windows), replace=False))
+        per_k, dropped = open_loop_error(dyn, obs, act, torch.as_tensor(data['next_observations'], device=device),
+                                         torch.as_tensor(data['rewards'], device=device), starts, open_loop_horizon)
+        open_loop = dict(horizon=open_loop_horizon, windows=int(len(starts)), nonfinite_windows_dropped=dropped,
+                         held_out_episodes=int(len(val_episodes)), per_step=per_k)
+
     report = dict(
         bundle=str(bundle_path), data=str(data_path), task=task, seed=int(ckpt['config']['seed']), modes=modes,
         transitions=int(n), episodes=int(n_ep), states_subsampled=int(len(sub)), active_threshold=active_threshold,
@@ -229,6 +307,7 @@ def diagnose(bundle_path, data_path, output, *, device='cpu', max_states=200000,
         label_recovery=recovery,
         uncertainty=dict(**unc, reward_abs_mean=float(np.abs(data['rewards']).mean()),
                          reward_std=float(data['rewards'].std())),
+        open_loop=open_loop,
     )
     # A second, stricter activity threshold to show sensitivity.
     with torch.no_grad():
@@ -267,6 +346,13 @@ def print_report(r):
     print(f"  uncertainty scale            : state_unc mean {sd['mean']:.3f} (data a) / {sp['mean']:.3f} (behavior a), p90 {sd['p90']:.3f};  "
           f"reward_unc mean {u['reward_unc_data_actions']['mean']:.3f};  |r| mean {u['reward_abs_mean']:.3f}")
     print(f"    => state_penalty=1 removes ~{sd['mean'] / max(u['reward_abs_mean'], 1e-9):.1%} of mean |reward| per step on data actions")
+    if r['open_loop']:
+        ol = r['open_loop']
+        print(f"  open-loop error (held-out, {ol['windows']} windows, standardized-state norm; naive = predict no change):")
+        print(f"    {'k':>2} {'error':>7} {'p90':>7} {'naive':>7} {'err/naive':>9} {'disagree':>8} {'err/dis':>7} {'reward MAE':>10}")
+        for s in ol['per_step']:
+            print(f"    {s['k']:>2} {s['error_mean']:>7.3f} {s['error_p90']:>7.3f} {s['naive_error_mean']:>7.3f} "
+                  f"{s['error_over_naive']:>9.2f} {s['disagreement_mean']:>8.3f} {s['error_over_disagreement']:>7.1f} {s['reward_mae']:>10.3f}")
 
 
 def main():
@@ -285,6 +371,8 @@ def main():
                         help='alpha threshold for an "active" component (planner default min_mode_weight)')
     parser.add_argument('--label-by-return', action='store_true',
                         help='force the 2-means return labeling (default: only for *medium-expert* tasks)')
+    parser.add_argument('--open-loop-horizon', type=int, default=5, help='k-step open-loop error horizon (0 disables)')
+    parser.add_argument('--open-loop-windows', type=int, default=8192, help='held-out windows sampled per bundle')
     args = parser.parse_args()
     torch.set_num_threads(max(1, torch.get_num_threads()))
 
@@ -308,7 +396,8 @@ def main():
     reports = []
     for bundle, data, out in jobs:
         r = diagnose(bundle, data, out, device=args.device, max_states=args.max_states,
-                     active_threshold=args.active_threshold, label_by_return=args.label_by_return or None)
+                     active_threshold=args.active_threshold, label_by_return=args.label_by_return or None,
+                     open_loop_horizon=args.open_loop_horizon, open_loop_windows=args.open_loop_windows)
         print_report(r)
         reports.append(r)
 
@@ -332,6 +421,19 @@ def main():
                   + (f"{np.mean([x['mdn_partition_purity'] for x in lr]):>7.3f} {np.mean([x['mdn_partition_nmi'] for x in lr]):>6.3f} "
                      if lr else f"{'-':>7} {'-':>6} ")
                   + f"{avg(lambda r: r['uncertainty']['state_unc_data_actions']['mean'] / max(r['uncertainty']['reward_abs_mean'], 1e-9)):>8.2f}")
+
+        if all(r['open_loop'] for r in reports):
+            H = reports[0]['open_loop']['horizon']
+            print(f"\n=== open-loop model error on held-out episodes, mean over seeds (standardized-state norm) ===")
+            print(f"{'task':<30} {'err@1':>7} {'err@' + str(H):>7} {'naive@' + str(H):>8} {'err/naive@' + str(H):>12} {'dis@' + str(H):>7} {'err/dis@' + str(H):>10} {'rMAE@1':>7}")
+            for task, rs in by_task.items():
+                first = lambda r: r['open_loop']['per_step'][0]
+                last = lambda r: r['open_loop']['per_step'][-1]
+                avg = lambda f: np.mean([f(r) for r in rs])
+                print(f"{task:<30} {avg(lambda r: first(r)['error_mean']):>7.3f} {avg(lambda r: last(r)['error_mean']):>7.3f} "
+                      f"{avg(lambda r: last(r)['naive_error_mean']):>8.3f} {avg(lambda r: last(r)['error_over_naive']):>12.2f} "
+                      f"{avg(lambda r: last(r)['disagreement_mean']):>7.3f} {avg(lambda r: last(r)['error_over_disagreement']):>10.1f} "
+                      f"{avg(lambda r: first(r)['reward_mae']):>7.3f}")
 
 
 if __name__ == '__main__':
