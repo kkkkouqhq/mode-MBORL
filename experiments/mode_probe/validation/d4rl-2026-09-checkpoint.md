@@ -141,10 +141,10 @@ H=5 相对 H=0：三个 medium-expert 全部受益（hc-me +35～41，hopper-me 
 
 ## 8. 待办与下一步
 
-- [ ] **(c) 闭环 rollout 驱动方式对比**（加进 `gates/diagnose.py`，只读 bundle）：从留出状态在模型
-  里滚 5 步，四种动作来源——记录动作 / 每步 π_b 混合采样 / 固定 s_0 处 argmax 分量后只从该分量
-  采样（粗糙"提交"）/ π_b 均值动作；记录按步预测终止率（与数据 5 步窗口的经验终止率并排）、
-  集成分歧增长、5 步累积奖励。预期 hopper-mr 上混合采样终止率远高于经验值与提交采样。
+- [x] **(c) 闭环 rollout 驱动方式对比**——已加进 `gates/diagnose.py`（`closed_loop` 块，五臂：
+  recorded / mixture / committed / committed_top / mean_action，与 `data` 经验终止率并排；见
+  `gates/README.md`）。**待跑**：在 `mode-probe-runs` 的 30 个 bundle 上运行，预期 hopper-mr 上
+  mixture 终止率远高于 data 与 committed，hopper-me 五臂重合。
 - [ ] 阳性对照：`HORIZON=20 PENALTIES="0 3 30"` 一个任务一个 seed，看分歧惩罚是否在任何步长上可用。
 - [ ] hopper-me seed 4 / hc-me seed 2 的 behavior `validation_nll` 是否更差（`bundle.training.json`）。
 - [ ] `--no-tail` 对照检查末端 critic 在 rollout 状态上的外推（walker-mr 残余 −6、hopper-me 仅 50 分）。

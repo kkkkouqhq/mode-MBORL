@@ -77,3 +77,46 @@ s_{t+k} 比较。误差是标准化状态空间里的范数，与 planner 的 `s
 门 1 里惩罚系数不起作用时，先看 `err/dis@5`：如果远大于 1，说明 rollout 的损失来自
 系统性模型偏差而不是分布外分歧，换惩罚系数没有用，要改模型（容量、成员数、
 训练步数）或缩短 H；如果 `err/naive@5` 已接近 1，H=5 的 rollout 本身没有预测价值。
+
+### (c) 闭环 rollout：动作由谁驱动（同一个模型，五种驱动方式）
+
+开环误差只说明"喂记录动作时模型准不准"。planner 实际滚 rollout 时第 2 步起的动作来自
+每步重采样的行为混合 π_b，这一块把**同一个冻结集成**从同一批留出状态出发滚
+`--closed-loop-horizon`（默认 5）步，只换动作来源：
+
+| 臂 | 动作来源 | 对应什么 |
+|---|---|---|
+| `data` | 数据本身（不滚模型） | 经验参照：这些窗口内真实终止率、真实 H 步回报 |
+| `recorded` | 数据里记录的动作序列（teacher forcing） | 模型的**误终止率**：数据没摔而模型说摔 |
+| `mixture` | 每步从 π_b(a\|s) 重采样 | 当前 planner 的续期方式 |
+| `committed` | s_0 处按 α 抽一个分量 u*，之后每步只从 φ_{u*}(·\|s_t) 采样 | 粗糙的"提交式 rollout"（RQ1）；第 0 步与 `mixture` 同分布，差别只在不切换 |
+| `committed_top` | 同上，但 u* = argmax α(s_0) | 提交到主导分量 |
+| `mean_action` | tanh(Σ α_u μ_u)，确定性 | 去掉动作噪声的对照 |
+
+每个粒子固定一个集成成员（与 planner 一致），模型判定终止后冻结、停止累积奖励。
+窗口不足 H 步（episode 在窗口内结束）的做删失处理：`data` 与 `recorded` 在该处停下，
+其余臂照常滚满 H 步（模型不知道数据在哪结束）。同一 seed、同一批起点、同一成员分配。
+
+```bash
+# 与门 2 同一条命令，默认已包含；只想跑 (c) 时把开环关掉：
+python -m experiments.mode_probe.gates.diagnose \
+    --runs-root $MBORL_DATA_ROOT/mode-probe-runs \
+    --output $MBORL_DATA_ROOT/mode-probe-gates/diagnose-cl --device cuda \
+    --open-loop-horizon 0 --closed-loop-windows 4096 --closed-loop-repeats 4
+```
+
+每个 bundle 打一张表，多 bundle 时末尾有两张按任务平均的表：
+
+| 列 | 含义 | 看什么 |
+|---|---|---|
+| `term@k` | 到第 k 步为止累计终止比例 | `data` 是真值；`recorded − data` = 模型误终止；`mixture − recorded` = 驱动方式造成的额外终止 |
+| `dis@1` / `dis@5` | 实际到达状态上的集成分歧（planner 惩罚看到的量） | 各臂是否拉开：拉不开就说明分歧惩罚在闭环下也区分不了驱动方式 |
+| `switch` | 相邻两步所取动作的责任 argmax 变化率 | 直接测"每步换策略快照"：`mixture` 应最高，`committed*` 应接近 0 |
+| `return` | H 步累积奖励（死亡即停） | 与 `data` 比：哪一臂的回报被终止截掉 |
+
+判读（针对 hopper-mr 上 H=5 输 50 分的假设）：
+- `recorded ≈ data` 且 `mixture ≫ recorded`，`committed` 明显低于 `mixture` → 损失来自
+  逐步重采样的不连贯步态，RQ1 的提交式 rollout 有直接依据，下一步改 planner 的续期策略。
+- `recorded ≫ data` → 模型在终止边界附近有误差（开环范数看不到），先修模型/终止函数。
+- 三个模型臂终止率都 ≈ `data` → 终止不是原因，去查 `--no-tail` 末端 critic 外推。
+- 同时看 hopper-me 作对照：每状态近单峰，五臂应几乎重合。
