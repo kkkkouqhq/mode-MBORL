@@ -172,7 +172,7 @@ def _summ(x):
 def window_starts(episode_ids, dynamics_valid, horizon, allowed_episodes=None):
     """Indices i such that i..i+horizon-1 lie in one episode with real next states throughout."""
     n = len(episode_ids)
-    if n < horizon:
+    if horizon < 1 or n < horizon:
         return np.zeros(0, dtype=np.int64)
     same = episode_ids[horizon - 1:] == episode_ids[:n - horizon + 1]
     csum = np.concatenate([[0], np.cumsum(dynamics_valid.astype(np.int64))])
@@ -406,8 +406,10 @@ def diagnose(bundle_path, data_path, output, *, device='cpu', max_states=200000,
 
     # 5: k-step open-loop error on HELD-OUT episodes with recorded actions (model bias, no simulator needed).
     val_episodes = np.asarray(ckpt.get('validation_episode_ids', []))
-    starts = window_starts(episode_ids, data['dynamics_valid'], open_loop_horizon,
-                           val_episodes if len(val_episodes) else None)
+    starts = np.zeros(0, dtype=np.int64)
+    if open_loop_horizon > 0:
+        starts = window_starts(episode_ids, data['dynamics_valid'], open_loop_horizon,
+                               val_episodes if len(val_episodes) else None)
     open_loop = None
     if len(starts):
         starts = np.sort(rng.choice(starts, min(len(starts), open_loop_windows), replace=False))

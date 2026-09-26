@@ -98,7 +98,8 @@ s_{t+k} 比较。误差是标准化状态空间里的范数，与 planner 的 `s
 其余臂照常滚满 H 步（模型不知道数据在哪结束）。同一 seed、同一批起点、同一成员分配。
 
 ```bash
-# 与门 2 同一条命令，默认已包含；只想跑 (c) 时把开环关掉：
+# 与门 2 同一条命令，默认已包含；只想跑 (c) 时把开环关掉（tee 的目录要先建）：
+mkdir -p $MBORL_DATA_ROOT/mode-probe-gates/diagnose-cl
 python -m experiments.mode_probe.gates.diagnose \
     --runs-root $MBORL_DATA_ROOT/mode-probe-runs \
     --output $MBORL_DATA_ROOT/mode-probe-gates/diagnose-cl --device cuda \
