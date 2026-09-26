@@ -80,16 +80,37 @@ H=5 相对 H=0：三个 medium-expert 全部受益（hc-me +35～41，hopper-me 
 
 集成在所有任务、所有 seed 上一致地低估自身误差 3–4 倍；hopper 的模型是六个里最准的。
 
-## 3. 当前判断（综合 2.2–2.5）
+### 2.6 闭环 rollout 驱动方式对比（(c)，30 个 bundle，留出状态 4096 x 4 粒子，H=5）
+
+5 步累计终止率（data = 同一批窗口的经验值）与 5 步回报：
+
+| 任务 | data | recorded | mixture | committed | mean_action | 回报 data / mixture | switch mixture→committed |
+|---|---|---|---|---|---|---|---|
+| hopper-mr | 0.019 | 0.019 | 0.017 | 0.019 | 0.017 | 11.95 / 11.95 | 0.19 → 0.14 |
+| hopper-me | 0.006 | 0.007 | 0.007 | 0.007 | 0.007 | 16.85 / 16.81 | 0.12 → 0.10 |
+| walker-mr | 0.013 | 0.011 | 0.013 | 0.013 | 0.011 | 12.13 / 12.18 | 0.34 → 0.19 |
+| walker-me | 0.002 | 0.001 | 0.002 | 0.002 | 0.002 | 20.76 / 20.75 | 0.11 → 0.07 |
+| hc-mr / hc-me | 0 | 0 | 0 | 0 | 0 | 13.18 / 13.34；38.87 / 38.91 | 0.44→0.33；0.58→0.45 |
+
+五臂在所有任务、所有 seed 上重合到小数点后三位；分歧 5 步只涨 1.15–1.5 倍；混合驱动的分量切换率
+本身就低（hopper-mr 每步 0.19），提交只把它压到 0.14。
+
+## 3. 当前判断（综合 2.2–2.6）
 
 - **walker-mr 的 H=5 损失主要是蒙特卡洛方差**（续期从宽的 replay 行为混合逐步采样，P=4 不够），
   残余 −6 另有来源。
-- **hopper-mr 的损失既不是方差（P=64 无效）也不是模型在数据分布上的误差（err/naive 0.16，最准）**。
-  剩余嫌疑：planner 从第 2 步起每步从 π_b **独立重采样**——hopper-mr 上 77% 的状态有 ≥2 个活跃
-  分量，逐步重采样等于一个每步切换"策略快照"的不连贯步态，在 hopper 的紧终止阈值下几步就被
-  模型判定摔倒，回报截断、末端值归零，所有候选被系统性压低。hopper-me 每状态单峰所以不受影响
-  （H=5 +46）。**这是 RQ1"提交式 rollout"的机制性预测，尚未直接测量。**
-- 分歧惩罚（`state_unc`）在支撑内是惰性的：对所有候选是常数偏移，且欠校准 3–4 倍。
+- **hopper-mr 的损失不是方差（P=64 无效）、不是模型在数据分布上的误差（err/naive 0.16，最准）、
+  也不是"逐步重采样导致模型误判摔倒"**：(c) 显示从数据状态出发，混合驱动的 5 步 rollout 在终止率、
+  回报、分歧上与数据本身和记录动作驱动完全一致。**RQ1"不连贯步态→假摔倒"的机制预测被否定**，
+  在 D4RL 数据支撑内 5 步 rollout 本身没有任何异常。
+- 因此损失只能出在**候选之间的评分排序**，而不是 rollout 的平均行为：H=5 的分数 = 5 步预测奖励 +
+  γ^5·FQE critic 在模型预测状态 ŝ_5 上的末端值。五臂回报与数据相差 <0.1，说明 5 步奖励在候选间几乎
+  没有区分力，排序实际由末端项主导；末端项是 critic 在模型状态上（而非数据状态上）取值，a_0 对
+  ŝ_5 的微小影响经 critic 放大成系统性、随 a_0 变化的误差——是偏差不是方差，所以加粒子无效，
+  argmax 会稳定选中被高估的候选。hopper-me 上 H=0 的 critic 本身崩溃（4 分），所以任何替代都是改善。
+  **这是待验证的新假设，检验方式见第 8 节 (d)。**
+- 分歧惩罚（`state_unc`）在支撑内是惰性的：对所有候选是常数偏移，且欠校准 3–4 倍；闭环下五种驱动
+  方式也拉不开分歧（(c)），进一步确认。
 - FQE critic（对冻结 MDN 的 fitted Q evaluation，bootstrap 用 4 个采样动作）在 medium-expert
   上崩溃（hopper-me H=0 = 4 分）：在 s' 采到另一模式的动作时 Q 被外推。草案选 IQL expectile V
   是对的。
@@ -141,15 +162,22 @@ H=5 相对 H=0：三个 medium-expert 全部受益（hc-me +35～41，hopper-me 
 
 ## 8. 待办与下一步
 
-- [x] **(c) 闭环 rollout 驱动方式对比**——已加进 `gates/diagnose.py`（`closed_loop` 块，五臂：
-  recorded / mixture / committed / committed_top / mean_action，与 `data` 经验终止率并排；见
-  `gates/README.md`）。**待跑**：在 `mode-probe-runs` 的 30 个 bundle 上运行，预期 hopper-mr 上
-  mixture 终止率远高于 data 与 committed，hopper-me 五臂重合。
+- [x] **(c) 闭环 rollout 驱动方式对比**——已跑完（2.6），机制假设被否定。
+- [ ] **(d) 候选评分分解**（加进 `gates/diagnose.py`，只读 bundle，复用 `planner.proposals` /
+  `score_candidates`）：在留出状态上取 K=20 个 mixture 候选，对每个候选算 (i) H=0 分数 Q(s,a)，
+  (ii) H∈{1,3,5} 的模型分数，并拆成"奖励部分"（critic=None）与"末端部分"，P 取大（64）压掉方差。
+  报告：候选间 H=0 与 H=5 排序的 Spearman 相关、H=5 分数在候选间的方差中末端项占比、H=5 argmax
+  候选在 Q 下的名次、以及 (ii) 换 seed 重算两次的候选排序一致性（信噪比）。预期：hopper-mr 上
+  H=5 与 H=0 排序不相关且由末端项主导；hc-me / hopper-me 上 H=5 与 H=0 排序也不相关但 H=0 本身是坏的。
+- [ ] 从 `episodes.jsonl` 比较 hopper-mr H=0 与 H=5 的 episode 长度：H=5 策略在真实环境里是否真的
+  在摔（模型没预测到的摔），还是活着但跑得慢。
+- [ ] `--no-tail` 对照（H=5 只用 5 步奖励）作为 (d) 的行为学验证：若 hopper-mr 上 no-tail 不再比 H=0
+  差很多，末端项就是罪魁；同时看 walker-mr 残余 −6、hopper-me 仅 50 分。
 - [ ] 阳性对照：`HORIZON=20 PENALTIES="0 3 30"` 一个任务一个 seed，看分歧惩罚是否在任何步长上可用。
 - [ ] hopper-me seed 4 / hc-me seed 2 的 behavior `validation_nll` 是否更差（`bundle.training.json`）。
-- [ ] `--no-tail` 对照检查末端 critic 在 rollout 状态上的外推（walker-mr 残余 −6、hopper-me 仅 50 分）。
 - [ ] 后续 evaluate 记录每步活跃分量数，使"有争议状态"分层分析成为可能（需改 evaluate，待 (c) 之后）。
 - [ ] 岔路口 toy 环境按四条决策相关性条件重新设计并验证各条成立。
 
-**exact next step**：在 `experiments/mode_probe/gates/diagnose.py` 增加闭环 rollout 对比块 (c)，
-在 `mode-probe-runs` 的 30 个 bundle 上运行，重点看 hopper-mr 与 hopper-me 的终止率差异。
+**exact next step**：在 `experiments/mode_probe/gates/diagnose.py` 增加候选评分分解块 (d)，在
+`mode-probe-runs` 的 30 个 bundle 上运行；同时从已有 `episodes.jsonl` 比较 hopper-mr H=0/H=5 的
+episode 长度。RQ1 的"提交式 rollout"在 D4RL 上已无机制依据，草案里该论点只能靠构造环境支撑。
