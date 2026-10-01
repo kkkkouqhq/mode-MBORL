@@ -162,3 +162,62 @@ python -m experiments.mode_probe.gates.diagnose \
 - `rho(rep)` 低、随 P 升高 → 是方差（walker-mr 已经在粒子扫描里看到过）。
 - hc-me / hopper-me 上 `rho(Q,H)` 同样低但 H=5 分数更高：那里 H=0 的 critic 本身崩溃，H 步分数的
   "不同意"是对的；对照 `Qregret` 没有绝对意义，只能和任务自身的 H=0 分数一起读。
+
+### (e) 评分降噪扫描 `denoise.py`
+
+(d) 说明 H 步候选分数在 P=4 下几乎是噪声。这一块在 (d) 同一类留出状态上，用**不改原文件**的评分
+变体重新给 planner 自己的 mixture 候选打分，逐个去掉噪声源，看每种配方在 P∈{4,16,64} 下排序能
+稳到什么程度。`baseline` 配方与 `planner.score_candidates` 逐位一致（toy 上已验证）。
+
+| 旋钮 | 取值 | 去掉的噪声 |
+|---|---|---|
+| `transition` | `sample`（默认）/ `member_mean` / `ensemble_mean` | 转移的 aleatoric 采样 / 再去掉成员选择 |
+| `crn` | 候选间公共随机数：每个候选的第 p 个粒子共用成员和噪声 | 候选间的排序噪声（均值不变） |
+| `tail` | `sample`（默认 4 个 a'）/ `mean_action` / `component_mean` = Σ α_u Q(ŝ, tanh μ_u) | 末端动作采样噪声 |
+
+预设配方：`baseline`、`tail32`、`crn`、`member_mean`、`ensemble_mean`、`tail_component_mean`、
+`crn+member_mean+t32`、`ens_mean+comp_tail`、`ens_mean+comp_tail+crn`（最后一个只剩续期动作采样一个随机源）。
+
+```bash
+mkdir -p $MBORL_DATA_ROOT/mode-probe-gates/denoise
+python -m experiments.mode_probe.gates.denoise \
+    --runs-root $MBORL_DATA_ROOT/mode-probe-runs \
+    --tasks hopper-medium-replay-v2 walker2d-medium-replay-v2 halfcheetah-medium-replay-v2 \
+    --output $MBORL_DATA_ROOT/mode-probe-gates/denoise --device cuda \
+    --states 128 --candidates 20 --particles 4 16 64 --horizons 5 \
+    2>&1 | tee $MBORL_DATA_ROOT/mode-probe-gates/denoise/summary.txt
+```
+
+| 列 | 含义 | 看什么 |
+|---|---|---|
+| `rho(rep)` / `argmax=` | 两次独立重算的排序相关 / argmax 一致率 | 目标 ≳0.9：哪种配方在 **P=4** 就做到 |
+| `rho(Q,H)` | 与 H=0 critic 排序的相关 | 去噪后应上升；上不去就是系统性偏差 |
+| `align` | rho(Q,H)/√rho(rep)，系统部分与 Q 的一致性 | 各配方应收敛到同一个数——那就是 H 步评分**无法靠降噪消除**的偏差 |
+| `Qrank` / `Qregret` | H 步 argmax 在 Q 下的名次 / 遗憾 | 去噪后该下降 |
+| `sd_H` | 分数的候选间 sd | 去噪后变小是正常的（噪声贡献被去掉） |
+
+判读：walker-mr 上预期 `crn`/`ensemble_mean` 就能把 P=4 的 rho(rep) 拉上去；hopper-mr 上即使
+`ens_mean+comp_tail+crn` 把 rho(rep) 推到 0.9+，`align` 仍停在 ≈0.66，说明剩余差距是偏差，
+需要 (f) 真实环境排序审计来判断 Q 和模型谁对。**无论哪种结果，在 P=4 把 rho(rep) 推到 ≳0.9 的
+那个配方，是重跑验证实验前必须换上的评分器。**
+
+### BC 对照 `bc_control.py`（需要 MuJoCo）
+
+所有 H≥1 臂的候选都来自学到的 MDN；如果分数完全没信息，planner 就等于直接从 MDN 采样。
+`PlanConfig` 不允许 `candidates < modes`，单候选跑不进 `evaluate`，所以这里直接采样 MDN，
+用与 `evaluate` 相同的 episode reset seed（`evaluation_seed + ep`），与 planner 各臂逐 episode 配对。
+
+三个策略：`sample`（a ~ π_b）、`mean`（tanh Σ α μ）、`top_component`（tanh μ_{argmax α}）。
+
+```bash
+mkdir -p $MBORL_DATA_ROOT/mode-probe-gates/bc-control
+python -m experiments.mode_probe.gates.bc_control \
+    --runs-root $MBORL_DATA_ROOT/mode-probe-runs \
+    --output $MBORL_DATA_ROOT/mode-probe-gates/bc-control --device cuda --eval-episodes 20 \
+    2>&1 | tee $MBORL_DATA_ROOT/mode-probe-gates/bc-control/summary.txt
+```
+
+输出 `<task>/seed_k/episodes.jsonl`（与 evaluate 同格式，`method=bc_<policy>`，`horizon=-1`）和
+`summary.json`；多 bundle 末尾按任务打印三种策略的均值。读法：`bc_sample` 是"评分无信息"的下界，
+所有 H≥1 分数减去它才是"模型评估带来的净增益"；`bc_mean` / `bc_top_component` 显示确定性化本身
+值多少分（replay 数据上通常明显高于 `bc_sample`）。
