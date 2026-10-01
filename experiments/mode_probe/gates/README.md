@@ -121,3 +121,44 @@ python -m experiments.mode_probe.gates.diagnose \
 - `recorded ≫ data` → 模型在终止边界附近有误差（开环范数看不到），先修模型/终止函数。
 - 三个模型臂终止率都 ≈ `data` → 终止不是原因，去查 `--no-tail` 末端 critic 外推。
 - 同时看 hopper-me 作对照：每状态近单峰，五臂应几乎重合。
+
+### (d) 候选评分分解：H 步排序到底由什么决定
+
+(c) 说明 rollout 的平均行为正常，于是问题只能在**候选之间的评分排序**。这一块在留出状态上
+取 planner 自己的 K 个 mixture 候选（`planner.proposals`），对每个候选算：
+
+- `Q`：H=0 分数，critic 直接在 (s, a) 上取值；
+- `H-step full`：`planner.score_candidates` 的 H 步模型分数（与评估时同一函数），P 取大；
+- `rew` / `tail`：同一 seed 下 critic 关掉再算一次，rollout 完全相同，所以
+  `tail = full − rew` **精确**等于 γ^H·V̂(ŝ_H) 这一项；
+- `rep`：换一个 seed 重算 `full`，衡量蒙特卡洛噪声。
+
+```bash
+# 只跑 (d)，30 个 bundle 一张卡几分钟；B=256 状态 x K=20 候选 x P=64 粒子
+mkdir -p $MBORL_DATA_ROOT/mode-probe-gates/diagnose-score
+python -m experiments.mode_probe.gates.diagnose \
+    --runs-root $MBORL_DATA_ROOT/mode-probe-runs \
+    --output $MBORL_DATA_ROOT/mode-probe-gates/diagnose-score --device cuda \
+    --open-loop-horizon 0 --closed-loop-horizon 0 \
+    --score-states 256 --score-candidates 20 --score-particles 64 --score-horizons 1 3 5 \
+    2>&1 | tee $MBORL_DATA_ROOT/mode-probe-gates/diagnose-score/summary.txt
+```
+
+每个 bundle 一张按 H 的表，末尾 `=== candidate score decomposition ===` 按任务平均：
+
+| 列 | 含义 | 看什么 |
+|---|---|---|
+| `rho(Q,H)` | 每个状态上 K 个候选的 Q 排序与 H 步分数排序的 Spearman，取均值 | 接近 0 = 两个评估器对"哪个动作好"意见无关；H=0 是 hopper-mr 上更好的策略，所以这里的不相关意味着 H 步排序是错的 |
+| `rho(Q,rew)` / `rho(Q,tail)` | Q 分别与奖励部分、末端部分的排序相关 | 哪一部分在和 Q 唱反调 |
+| `tailVar%` | H 步分数在候选间的方差中，末端项方差所占比例 | 接近 100% = 排序由 critic 在模型状态上的取值决定，5 步奖励没有区分力 |
+| `sd_Q` / `sd_rew` / `sd_tail` | 三者在候选间的标准差（奖励单位） | 量纲对照：末端项的候选间波动是否远大于 Q 自身的候选间波动 |
+| `Qrank` / `Qregret` | H 步 argmax 选中的候选在 Q 下的归一化名次 / 归一化遗憾（0 = Q 的最爱，0.5 = 随机挑） | 接近或大于 0.5 = H 步 argmax 在 Q 看来和乱选一样甚至更差 |
+| `rho(rep)` / `argmax=` | 两次独立重算之间的排序相关 / argmax 一致率 | **高** = 排序是稳定的、系统性的（偏差，加粒子没用）；**低** = 排序被噪声主导（方差，加粒子有用） |
+
+判读：
+- hopper-mr 上 `rho(Q,H)≈0`、`tailVar%` 高、`Qrank≈0.5`、而 `rho(rep)` 高 → H 步排序是 critic 在
+  模型状态上取值造成的系统性伪影，与 mode 无关；修法在末端价值（IQL expectile V、保守末端值、
+  或缩短 H 并把末端放回数据状态），不在 rollout 机制。
+- `rho(rep)` 低、随 P 升高 → 是方差（walker-mr 已经在粒子扫描里看到过）。
+- hc-me / hopper-me 上 `rho(Q,H)` 同样低但 H=5 分数更高：那里 H=0 的 critic 本身崩溃，H 步分数的
+  "不同意"是对的；对照 `Qregret` 没有绝对意义，只能和任务自身的 H=0 分数一起读。

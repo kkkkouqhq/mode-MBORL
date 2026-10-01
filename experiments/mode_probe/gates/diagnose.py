@@ -35,6 +35,18 @@ or modified. Four groups of numbers:
    while the recorded arm stays near the empirical rate, the H-step loss comes
    from incoherent action switching, not from the model.
 
+7. Candidate score decomposition at held-out states: the planner's K mixture
+   candidates are scored with H=0 (the critic alone) and with H-step model
+   rollouts, the latter split exactly into the predicted-reward part and the
+   discounted terminal-critic part (same seed, critic on/off). Reported per
+   horizon: rank agreement between H=0 and H-step scores across candidates, the
+   share of across-candidate score variance carried by the terminal part, where the
+   H-step argmax candidate ranks under the critic, and rank agreement between two
+   independent replicates of the H-step scoring (signal-to-noise). High replicate
+   agreement with low agreement to the critic and terminal-dominated variance means
+   the H-step ranking is a systematic artifact of the critic evaluated at predicted
+   states: more particles cannot fix it.
+
 Also reports the ensemble uncertainty scale (state_unc, reward_unc as used by
 the planner penalty) relative to the reward scale, to calibrate the penalty sweep.
 
@@ -56,6 +68,7 @@ import torch
 
 from ..data import file_sha256, load_data
 from ..models import normal
+from ..planner import PlanConfig, proposals, score_candidates
 from ..train import load_bundle
 
 
@@ -347,9 +360,110 @@ def closed_loop_rollouts(dyn, behavior, obs, act, rew, terminals, starts, avail,
     return arms, empirical
 
 
+def _ranks(x):
+    """Ranks along the last dim (0 = smallest); float ties are negligible."""
+    return x.argsort(-1).argsort(-1).to(x.dtype)
+
+
+def spearman_rows(a, b):
+    """Spearman rank correlation per row of two (B, K) tensors."""
+    ra, rb = _ranks(a), _ranks(b)
+    ra = ra - ra.mean(-1, keepdim=True)
+    rb = rb - rb.mean(-1, keepdim=True)
+    return (ra * rb).sum(-1) / (ra.norm(dim=-1) * rb.norm(dim=-1)).clamp_min(1e-12)
+
+
+def _normalized_rank_of_chosen(reference, chosen):
+    """Where the chosen candidate sits under `reference`: 0 = best, 1 = worst, 0.5 = random pick."""
+    ref_chosen = reference.gather(1, chosen[:, None])
+    return (reference > ref_chosen).float().sum(-1) / (reference.shape[1] - 1)
+
+
+def _normalized_regret_of_chosen(reference, chosen):
+    ref_chosen = reference.gather(1, chosen[:, None]).squeeze(1)
+    span = (reference.max(-1).values - reference.min(-1).values).clamp_min(1e-9)
+    return (reference.max(-1).values - ref_chosen) / span
+
+
+@torch.no_grad()
+def score_decomposition(behavior, dyn, critic, states, horizons, seed, candidates=20, particles=64,
+                        gamma=.99, tail_samples=4, chunk=64):
+    """Score the planner's own mixture candidates at held-out states with H=0 and with H-step rollouts.
+
+    For every horizon the H-step score is computed twice with the same seed, once
+    with the critic and once without; the generator is consumed identically up to
+    the terminal value, so full - reward_only is exactly the discounted terminal
+    part. A second replicate with another seed measures Monte Carlo noise.
+    """
+    K, P = candidates, particles
+    acc = {H: dict(sp_q_full=[], sp_q_reward=[], sp_q_tail=[], sp_rep=[], argmax_rep=[],
+                   var_full=[], var_reward=[], var_tail=[], corr_rt=[],
+                   chosen_rank=[], chosen_regret=[], rank_of_q_argmax_under_full=[])
+           for H in horizons}
+    q_spread, dropped = [], 0
+    for sl in _chunks(len(states), chunk):
+        s = states[sl]
+        B = len(s)
+        cfg0 = PlanConfig(candidates=K, particles=1, horizon=0, gamma=gamma, tail_samples=tail_samples)
+        actions, _, _ = proposals(behavior, s, 'mixture', cfg0, seed)
+        q = critic(s.repeat_interleave(K, 0), actions.reshape(B * K, -1)).reshape(B, K)
+        try:
+            results = {}
+            for H in horizons:
+                cfg = PlanConfig(candidates=K, particles=P, horizon=H, gamma=gamma, tail_samples=tail_samples)
+                full, _ = score_candidates(s, actions, dyn, behavior, critic, cfg, seed + 1)
+                reward_only, _ = score_candidates(s, actions, dyn, behavior, None, cfg, seed + 1)
+                replicate, _ = score_candidates(s, actions, dyn, behavior, critic, cfg, seed + 1000003)
+                results[H] = (full.mean(-1), reward_only.mean(-1), replicate.mean(-1))
+        except FloatingPointError:
+            dropped += B
+            continue
+        q_spread.append(q.std(-1, unbiased=False))
+        for H, (full, reward_only, replicate) in results.items():
+            tail = full - reward_only
+            a = acc[H]
+            a['sp_q_full'].append(spearman_rows(q, full))
+            a['sp_q_reward'].append(spearman_rows(q, reward_only))
+            a['sp_q_tail'].append(spearman_rows(q, tail))
+            a['sp_rep'].append(spearman_rows(full, replicate))
+            a['argmax_rep'].append((full.argmax(-1) == replicate.argmax(-1)).float())
+            a['var_full'].append(full.var(-1, unbiased=False))
+            a['var_reward'].append(reward_only.var(-1, unbiased=False))
+            a['var_tail'].append(tail.var(-1, unbiased=False))
+            rc = reward_only - reward_only.mean(-1, keepdim=True)
+            tc = tail - tail.mean(-1, keepdim=True)
+            a['corr_rt'].append((rc * tc).sum(-1) / (rc.norm(dim=-1) * tc.norm(dim=-1)).clamp_min(1e-12))
+            chosen = full.argmax(-1)
+            a['chosen_rank'].append(_normalized_rank_of_chosen(q, chosen))
+            a['chosen_regret'].append(_normalized_regret_of_chosen(q, chosen))
+            a['rank_of_q_argmax_under_full'].append(_normalized_rank_of_chosen(full, q.argmax(-1)))
+    if not q_spread:
+        return None
+    m = lambda xs: float(torch.cat(xs).mean())
+    per_h = []
+    for H in horizons:
+        a = acc[H]
+        vf = torch.cat(a['var_full'])
+        per_h.append(dict(
+            horizon=H,
+            spearman_q_vs_full=m(a['sp_q_full']), spearman_q_vs_reward_part=m(a['sp_q_reward']),
+            spearman_q_vs_tail_part=m(a['sp_q_tail']),
+            spearman_replicates=m(a['sp_rep']), argmax_agreement_replicates=m(a['argmax_rep']),
+            tail_variance_share=float((torch.cat(a['var_tail']) / vf.clamp_min(1e-12)).mean()),
+            reward_variance_share=float((torch.cat(a['var_reward']) / vf.clamp_min(1e-12)).mean()),
+            corr_reward_tail=m(a['corr_rt']),
+            spread_full=float(vf.sqrt().mean()), spread_reward=float(torch.cat(a['var_reward']).sqrt().mean()),
+            spread_tail=float(torch.cat(a['var_tail']).sqrt().mean()),
+            chosen_q_normalized_rank=m(a['chosen_rank']), chosen_q_normalized_regret=m(a['chosen_regret']),
+            q_argmax_rank_under_full=m(a['rank_of_q_argmax_under_full'])))
+    return dict(states=int(len(states) - dropped), nonfinite_states_dropped=dropped, candidates=K, particles=P,
+                tail_samples=tail_samples, gamma=gamma, q_spread=m(q_spread), per_horizon=per_h)
+
+
 def diagnose(bundle_path, data_path, output, *, device='cpu', max_states=200000, active_threshold=.01,
              label_by_return=None, seed=0, open_loop_horizon=5, open_loop_windows=8192,
-             closed_loop_horizon=5, closed_loop_windows=4096, closed_loop_repeats=4):
+             closed_loop_horizon=5, closed_loop_windows=4096, closed_loop_repeats=4,
+             score_states=256, score_candidates=20, score_particles=64, score_horizons=(1, 3, 5)):
     behavior, dyn, critic, ckpt = load_bundle(bundle_path, device)
     data, meta = load_data(data_path)
     if ckpt['data_sha256'] != file_sha256(data_path):
@@ -434,6 +548,16 @@ def diagnose(bundle_path, data_path, output, *, device='cpu', max_states=200000,
                                censored_windows=int((cl_avail[pick] < closed_loop_horizon).sum()),
                                empirical=empirical, arms=arms)
 
+    # 7: candidate score decomposition (H=0 critic vs H-step model score = reward part + terminal part).
+    decomposition = None
+    horizons = tuple(h for h in score_horizons if h > 0)
+    if score_states > 0 and horizons and critic is not None:
+        pool = np.flatnonzero(np.isin(episode_ids, val_episodes)) if len(val_episodes) else np.arange(n)
+        pick = np.sort(rng.choice(pool, min(len(pool), score_states), replace=False))
+        decomposition = score_decomposition(behavior, dyn, critic, obs[torch.as_tensor(pick, device=device)],
+                                            horizons, seed, candidates=score_candidates, particles=score_particles,
+                                            gamma=float(ckpt['config'].get('gamma', .99)))
+
     report = dict(
         bundle=str(bundle_path), data=str(data_path), task=task, seed=int(ckpt['config']['seed']), modes=modes,
         transitions=int(n), episodes=int(n_ep), states_subsampled=int(len(sub)), active_threshold=active_threshold,
@@ -457,6 +581,7 @@ def diagnose(bundle_path, data_path, output, *, device='cpu', max_states=200000,
                          reward_std=float(data['rewards'].std())),
         open_loop=open_loop,
         closed_loop=closed_loop,
+        score_decomposition=decomposition,
     )
     # A second, stricter activity threshold to show sensitivity.
     with torch.no_grad():
@@ -517,6 +642,18 @@ def print_report(r):
             sw = f"{a['component_switch_rate']:>6.2f}" if a['component_switch_rate'] is not None else f"{'-':>6}"
             print(f"    {arm:<14} " + " ".join(f"{t:>7.3f}" for t in a['termination_by_step'])
                   + f" {a['disagreement_by_step'][0]:>6.3f} {a['disagreement_by_step'][-1]:>6.3f} {sw} {a['return_mean']:>8.2f}")
+    if r['score_decomposition']:
+        d = r['score_decomposition']
+        print(f"  candidate score decomposition ({d['states']} held-out states x {d['candidates']} mixture candidates, "
+              f"P={d['particles']}; Q spread across candidates {d['q_spread']:.2f}):")
+        print(f"    {'H':>2} {'rho(Q,H)':>8} {'rho(Q,rew)':>10} {'rho(Q,tail)':>11} {'tailVar%':>8} {'corr(r,t)':>9} "
+              f"{'sd_rew':>7} {'sd_tail':>7} {'Qrank*':>7} {'Qregret*':>8} {'rho(rep)':>8} {'argmax=':>7}")
+        for h in d['per_horizon']:
+            print(f"    {h['horizon']:>2} {h['spearman_q_vs_full']:>8.3f} {h['spearman_q_vs_reward_part']:>10.3f} "
+                  f"{h['spearman_q_vs_tail_part']:>11.3f} {h['tail_variance_share']:>8.1%} {h['corr_reward_tail']:>9.3f} "
+                  f"{h['spread_reward']:>7.3f} {h['spread_tail']:>7.3f} {h['chosen_q_normalized_rank']:>7.3f} "
+                  f"{h['chosen_q_normalized_regret']:>8.3f} {h['spearman_replicates']:>8.3f} {h['argmax_agreement_replicates']:>7.1%}")
+        print("    * rank/regret of the H-step argmax candidate under Q (0 = Q's favourite, 0.5 = random pick)")
 
 
 def main():
@@ -540,6 +677,10 @@ def main():
     parser.add_argument('--closed-loop-horizon', type=int, default=5, help='closed-loop rollout horizon (0 disables)')
     parser.add_argument('--closed-loop-windows', type=int, default=4096, help='held-out start states per bundle')
     parser.add_argument('--closed-loop-repeats', type=int, default=4, help='stochastic particles per start state')
+    parser.add_argument('--score-states', type=int, default=256, help='held-out states for the score decomposition (0 disables)')
+    parser.add_argument('--score-candidates', type=int, default=20, help='mixture candidates per state (planner default 20)')
+    parser.add_argument('--score-particles', type=int, default=64, help='rollout particles per candidate')
+    parser.add_argument('--score-horizons', nargs='*', type=int, default=[1, 3, 5])
     args = parser.parse_args()
     torch.set_num_threads(max(1, torch.get_num_threads()))
 
@@ -566,7 +707,9 @@ def main():
                      active_threshold=args.active_threshold, label_by_return=args.label_by_return or None,
                      open_loop_horizon=args.open_loop_horizon, open_loop_windows=args.open_loop_windows,
                      closed_loop_horizon=args.closed_loop_horizon, closed_loop_windows=args.closed_loop_windows,
-                     closed_loop_repeats=args.closed_loop_repeats)
+                     closed_loop_repeats=args.closed_loop_repeats,
+                     score_states=args.score_states, score_candidates=args.score_candidates,
+                     score_particles=args.score_particles, score_horizons=tuple(args.score_horizons))
         print_report(r)
         reports.append(r)
 
@@ -625,6 +768,21 @@ def main():
                     cells.append(f"{avg(lambda r, a=a: r['closed_loop']['arms'][a]['return_mean']):>8.2f} "
                                  f"{avg(lambda r, a=a: r['closed_loop']['arms'][a]['disagreement_by_step'][-1]):>5.3f} {sw:>5.2f}")
                 print(f"{task:<30} " + " ".join(f"{c:>21}" for c in cells))
+
+        if all(r['score_decomposition'] for r in reports):
+            print(f"\n=== candidate score decomposition, mean over seeds (H=0 critic vs H-step model score; "
+                  f"Qrank/Qregret: H-step argmax under Q, 0 = Q's favourite, 0.5 = random) ===")
+            print(f"{'task':<30} {'H':>2} {'rho(Q,H)':>8} {'rho(Q,rew)':>10} {'rho(Q,tail)':>11} {'tailVar%':>8} "
+                  f"{'sd_Q':>6} {'sd_rew':>7} {'sd_tail':>7} {'Qrank':>6} {'Qregret':>7} {'rho(rep)':>8} {'argmax=':>7}")
+            for task, rs in by_task.items():
+                avg = lambda f: np.mean([f(r) for r in rs])
+                for i, H in enumerate(h['horizon'] for h in rs[0]['score_decomposition']['per_horizon']):
+                    ph = lambda key, i=i: avg(lambda r: r['score_decomposition']['per_horizon'][i][key])
+                    print(f"{task:<30} {H:>2} {ph('spearman_q_vs_full'):>8.3f} {ph('spearman_q_vs_reward_part'):>10.3f} "
+                          f"{ph('spearman_q_vs_tail_part'):>11.3f} {ph('tail_variance_share'):>8.1%} "
+                          f"{avg(lambda r: r['score_decomposition']['q_spread']):>6.2f} {ph('spread_reward'):>7.3f} {ph('spread_tail'):>7.3f} "
+                          f"{ph('chosen_q_normalized_rank'):>6.3f} {ph('chosen_q_normalized_regret'):>7.3f} "
+                          f"{ph('spearman_replicates'):>8.3f} {ph('argmax_agreement_replicates'):>7.1%}")
 
 
 if __name__ == '__main__':
