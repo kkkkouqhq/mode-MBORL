@@ -110,7 +110,43 @@ H=5 相对 H=0：三个 medium-expert 全部受益（hc-me +35～41，hopper-me 
 衰减校正后 H 步分数**系统部分**与 Q 的一致性 ρ(Q,H)/√ρ(rep)：hopper-mr 0.76/0.70/0.66，其余任务
 0.25–0.54。
 
-## 3. 当前判断（综合 2.2–2.7）
+### 2.8 评分降噪扫描（(e)，三个 replay 任务 x 5 seeds，128 留出状态 x K=20，H=5）
+
+ρ(rep)（两次重算排序相关）/ align（系统部分与 Q 一致性）：
+
+| 配方 | hopper-mr P=4 / 16 / 64 | walker-mr P=4 / 16 / 64 | hc-mr P=4 / 16 / 64 |
+|---|---|---|---|
+| baseline | 0.19 / 0.36 / 0.57 | 0.04 / 0.16 / 0.38 | 0.04 / 0.16 / 0.35 |
+| tail32 | 0.20 / 0.37 / 0.58 | 0.04 / 0.16 / 0.38 | 0.04 / 0.16 / 0.35 |
+| tail_component_mean | 0.20 / 0.37 / 0.58 | 0.04 / 0.16 / 0.38 | 0.04 / 0.16 / 0.35 |
+| member_mean | 0.28 / 0.50 / 0.71 | 0.27 / 0.51 / 0.75 | 0.22 / 0.45 / 0.68 |
+| ensemble_mean | 0.34 / 0.56 / 0.76 | 0.39 / 0.66 / 0.84 | 0.31 / 0.57 / 0.75 |
+| **crn** | **0.64** / 0.80 / 0.90 | **0.32** / 0.58 / 0.80 | **0.22** / 0.48 / 0.71 |
+| crn+member_mean+t32 | 0.78 / 0.89 / 0.95 | 0.76 / 0.89 / 0.96 | 0.51 / 0.74 / 0.90 |
+| ens_mean+comp_tail+crn | 0.78 / 0.90 / 0.95 | 0.84 / 0.93 / 0.97 | 0.60 / 0.81 / 0.92 |
+| align（所有配方） | 0.50–0.55 | 0.38–0.44 | 0.23–0.33（去噪后 0.23–0.27） |
+| Qrank 最好 | 0.24 | 0.35 | 0.42 |
+
+5 个 seed 之间 ρ(rep) 相差 ≤0.05。所有配方 0 个状态因非有限值被丢弃。
+
+## 3. 当前判断（综合 2.2–2.8）
+
+- **(e)：噪声全在状态轨迹里，不在末端动作采样里。** `tail32` 与 `tail_component_mean` 对 ρ(rep) 完全
+  无影响；去掉转移采样（member_mean / ensemble_mean）和候选间公共随机数（CRN）才有效。CRN 是单个最大
+  的杠杆且不加计算量（hopper-mr P=4：0.19→0.64）；叠加 ensemble_mean + 确定性末端后 P=4 到 0.6–0.84、
+  P=16 到 0.81–0.93。剩余随机源只有续期动作采样（宽的 replay π_b），要再往上只能加 P 或固定续期。
+- **(e)：降噪不改变系统部分与 Q 的一致性**——align 在 9 种配方下平坦（hopper 0.50–0.55、walker ≈0.39、
+  hc ≈0.24），Qrank 最好也只到 0.24 / 0.35 / 0.42。H 步评分与 Q 的分歧是真实的、系统性的，不是噪声。
+- **"与 Q 一致"不是好坏的标准。** walker-mr 的去噪排序与 Q 一致性只有 0.39，但 P=64（ρ(rep) 0.38）
+  已把分数拉回到 H=0 附近；hopper-mr 一致性 0.53、ρ(rep) 0.57 却仍差 49 分。所以：walker-mr 上 H 步
+  评分的系统部分在真实环境里是好的（与 Q 不同但同样好），hopper-mr 上是坏的。Q 不是真值；判断谁对
+  只能靠真实环境（(f)）或直接把去噪评分器放进 evaluate 跑（(g)）。
+- **预测**：把 `crn`（零成本）或 `ens_mean+comp_tail+crn` 放进 planner，P=4 下 walker-mr 的 H=5
+  应回到 H=0 ±5 以内；hopper-mr 应仍停在 35–45，与 H=0（≈90）的差距基本不变；hc-mr 小幅改善。
+  这是 (g) 要验证的。
+- hopper-mr H=0 ≈ 90 与 one-step RL（Brandfonbrener et al. 2021：hopper-mr 97.5）一致——FQE-of-behavior
+  + 候选 argmax 本来就是 one-step 方法，replay 数据上一步最强、多步反而变差是该文献已知的现象。
+  我们的 H≥1 退化是这一现象的模型版，不是 mode 问题。
 
 - **(d) 否定了"偏差不是方差"的假设，并给出统一解释。** 末端项占 H 步分数候选间方差的 ≈100%
   （5 步奖励没有区分力，这点成立），但末端项不是稳定的偏差而是**噪声**：即使 P=64，H=5 两次重算
@@ -196,10 +232,14 @@ H=5 相对 H=0：三个 medium-expert 全部受益（hc-me +35～41，hopper-me 
 - [x] **(c) 闭环 rollout 驱动方式对比**——已跑完（2.6），机制假设被否定。
 - [x] **(d) 候选评分分解**——已跑完（2.7）：末端项主导、但为噪声而非偏差；P=4 下 H≥1 评分 ≈ 纯噪声。
 - [x] 验证 BC 预测——不成立（第 3 节），H≥1 策略是被稀释的 Q-倾斜策略；hopper-mr 的损失主体是系统性偏差。
-- [x] **(e) 评分降噪扫描**——已写 `gates/denoise.py`（9 种配方 x P∈{4,16,64}，baseline 与原评分器逐位一致）。
-  **待跑**：三个 replay 任务 x 5 seeds。看哪种配方在 P=4 把 ρ(rep) 推到 ≳0.9，以及 align 是否收敛到同一值。
-- [x] **真正的 BC 对照**——已写 `gates/bc_control.py`（`evaluate` 不允许单候选，直接采样 MDN，reset seed 与
-  evaluate 配对；sample / mean / top_component 三种）。**待跑**：6 任务 x 5 seeds x 20 episodes。
+- [x] **(e) 评分降噪扫描**——已跑完（2.8）：CRN 是零成本最大杠杆；末端动作采样不是噪声源；align 对降噪
+  不敏感（分歧是系统性的）。
+- [~] **BC 对照**——已跑；按任务分进程时 `all.json` 互相覆盖（已修：按任务命名 + `--collect`），目前只拿到
+  hc-me：bc_sample 40.2、bc_mean 47.7、bc_top_component 49.9（5 seeds；文献确定性 BC ≈55）。hc-me H=5 ≈63
+  高于三者 → 该任务上模型评估有 ~15–20 分净增益。其余 5 任务待 `--collect`。
+- [ ] **(g) 去噪评分器进 evaluate**（gates 内 wrapper，monkeypatch `planner.score_candidates`，不改原文件）：
+  `crn` 与 `ens_mean+comp_tail+crn` 两种，P=4 与 16，`mixture_action` H∈{0,1,5}，三个 replay 任务 x 3 seeds，
+  20 episodes，与原 H=0 配对。验证第 3 节的预测（walker-mr 回到 H=0 附近、hopper-mr 不动）。
 - [ ] **(f) 真实环境候选排序审计**（需要 MuJoCo，放在 gates 里新文件）：在数据状态上把 20 个候选各自
   在真实 env 里按 π_b 续期滚 H 步 + 之后再滚足够长（或直接滚到 episode 结束）得到"真值排序"，与
   Q 排序、H=5 模型排序（去噪版）分别算 Spearman。这是唯一能回答"hopper-mr 上到底 Q 对还是模型对"
@@ -213,6 +253,6 @@ H=5 相对 H=0：三个 medium-expert 全部受益（hc-me +35～41，hopper-me 
 - [ ] 后续 evaluate 记录每步活跃分量数，使"有争议状态"分层分析成为可能（需改 evaluate，待 (c) 之后）。
 - [ ] 岔路口 toy 环境按四条决策相关性条件重新设计并验证各条成立。
 
-**exact next step**：跑 (e)（`gates/README.md` 的 denoise 命令，三个 replay 任务）和 BC 对照（bc_control，
-全部 6 任务），把两份 summary.txt 一起分析；之后视 (e) 的 align 是否收敛决定是否做 (f)。
+**exact next step**：`bc_control --collect` 拿齐 6 任务 BC 基线；写并跑 (g)。(g) 若证实 hopper-mr 不动，
+再做 (f) 判断 Q 与模型谁对。
 RQ1 的"提交式 rollout"在 D4RL 上已无机制依据；验证实验 H≥1 行需在评分降噪后重跑才有解释力。

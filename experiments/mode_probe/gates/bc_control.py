@@ -108,7 +108,19 @@ def main():
     parser.add_argument('--policies', nargs='*', default=list(POLICIES), choices=list(POLICIES))
     parser.add_argument('--eval-episodes', type=int, default=20)
     parser.add_argument('--evaluation-seed', type=int, default=10000)
+    parser.add_argument('--collect', action='store_true',
+                        help='only aggregate existing <output>/<task>/seed_*/summary.json (e.g. after per-task runs)')
     args = parser.parse_args()
+
+    if args.collect:
+        results = []
+        for path in sorted(Path(args.output).glob('*/seed_*/summary.json')):
+            s = json.loads(path.read_text())
+            results.append(dict(env=s['env'], seed=s['seed'], **{p: s[p] for p in args.policies if p in s}))
+        if not results:
+            parser.error(f'no */seed_*/summary.json under {args.output}')
+        print_summary(results, args.policies, Path(args.output))
+        return
 
     jobs = []
     if args.bundle:
@@ -130,16 +142,22 @@ def main():
     results = [run_bundle(b, env, out, policies=args.policies, episodes=args.eval_episodes,
                           evaluation_seed=args.evaluation_seed, device=args.device) for b, env, out in jobs]
     if len(results) > 1:
-        Path(args.output).mkdir(parents=True, exist_ok=True)
-        (Path(args.output) / 'all.json').write_text(json.dumps(results, indent=2))
-        print(f"\n=== BC control, mean of seed means (normalized score) ===")
-        print(f"{'task':<30} " + " ".join(f"{'bc_' + p:>16}" for p in args.policies) + f" {'seeds':>5}")
-        by_task = {}
-        for r in results:
-            by_task.setdefault(r['env'], []).append(r)
-        for task, rs in by_task.items():
-            print(f"{task:<30} " + " ".join(f"{np.mean([r[p]['mean_normalized_score'] for r in rs]):>16.1f}" for p in args.policies)
-                  + f" {len(rs):>5}")
+        print_summary(results, args.policies, Path(args.output))
+
+
+def print_summary(results, policies, output):
+    by_task = {}
+    for r in results:
+        by_task.setdefault(r['env'], []).append(r)
+    # Per-task processes must not overwrite each other's aggregate.
+    name = 'all.json' if len(by_task) > 1 else f'all_{next(iter(by_task))}.json'
+    output.mkdir(parents=True, exist_ok=True)
+    (output / name).write_text(json.dumps(results, indent=2))
+    print(f"\n=== BC control, mean of seed means (normalized score) ===")
+    print(f"{'task':<30} " + " ".join(f"{'bc_' + p:>16}" for p in policies) + f" {'steps(sample)':>13} {'seeds':>5}")
+    for task, rs in by_task.items():
+        print(f"{task:<30} " + " ".join(f"{np.mean([r[p]['mean_normalized_score'] for r in rs]):>16.1f}" for p in policies)
+              + f" {np.mean([r['sample']['mean_steps'] for r in rs]) if 'sample' in policies else float('nan'):>13.0f} {len(rs):>5}")
 
 
 if __name__ == '__main__':
