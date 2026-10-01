@@ -180,7 +180,7 @@ python -m experiments.mode_probe.gates.diagnose \
 
 ```bash
 mkdir -p $MBORL_DATA_ROOT/mode-probe-gates/denoise
-python -m experiments.mode_probe.gates.denoise \
+CUDA_VISIBLE_DEVICES=2 python -m experiments.mode_probe.gates.denoise \
     --runs-root $MBORL_DATA_ROOT/mode-probe-runs \
     --tasks hopper-medium-replay-v2 walker2d-medium-replay-v2 halfcheetah-medium-replay-v2 \
     --output $MBORL_DATA_ROOT/mode-probe-gates/denoise --device cuda \
@@ -211,7 +211,7 @@ python -m experiments.mode_probe.gates.denoise \
 
 ```bash
 mkdir -p $MBORL_DATA_ROOT/mode-probe-gates/bc-control
-python -m experiments.mode_probe.gates.bc_control \
+CUDA_VISIBLE_DEVICES=3 python -m experiments.mode_probe.gates.bc_control \
     --runs-root $MBORL_DATA_ROOT/mode-probe-runs \
     --output $MBORL_DATA_ROOT/mode-probe-gates/bc-control --device cuda --eval-episodes 20 \
     2>&1 | tee $MBORL_DATA_ROOT/mode-probe-gates/bc-control/summary.txt
