@@ -178,18 +178,25 @@ H=5 相对 H=0：三个 medium-expert 全部受益（hc-me +35～41，hopper-me 
 1. 跨状态一致的模式身份是必需组件（轨迹级潜变量 / 条件行为策略 π(a|s,u)），不是可选增强。
 2. RQ2 的 u_dyn 在支撑内惰性且欠校准 3–4 倍：要么绑定到会离开支撑的路线 B，要么换度量/先校准。
 3. 决策相关状态只占 16–20%（medium-expert 中 ≥2 活跃分量的状态），评估要对"有争议状态"分层。
-4. 正式实验 P ≥ 16。
-5. 末端价值用 IQL expectile V，不用 FQE-of-behavior。
-6. 消融加"非 mode 的正则化对照"（softmax / top-k 重采样）。
+4. **H 步评分的噪声必须先压到可用（ρ(rep) ≳ 0.9）再谈任何 mode 逻辑**：现有配方（采样转移 + Q(ŝ,a')
+   采样末端）在 P=4 下是纯噪声，P=64 也不够。候选修法：确定性均值转移、候选间公共随机数（CRN）、
+   末端用对状态确定的 V(s)（IQL expectile）替代 Q(s,a') 采样。"P ≥ 16"不够，要按 ρ(rep) 定 P。
+5. 末端价值用 IQL expectile V，不用 FQE-of-behavior——现在多了一条理由：V(s) 消掉末端动作采样噪声。
+6. 消融加"非 mode 的正则化对照"（softmax / top-k 重采样），并加 **BC 对照**：任何 H≥1 结果都要与
+   BC 比，否则分不清"模型评估有效"与"评分是噪声所以退回 BC"。
 7. 主战场放到多模态被构造为决策相关的环境（岔路口、接力 FetchReach、OGBench/NeoRL），
    D4RL locomotion 只求不差。
+8. 已有验证实验中 H≥1 行的"模式平均更差"结论作废（比较的是提议分布不是决策规则）；H=0 行保留。
 
 ## 8. 待办与下一步
 
 - [x] **(c) 闭环 rollout 驱动方式对比**——已跑完（2.6），机制假设被否定。
-- [x] **(d) 候选评分分解**——已加进 `gates/diagnose.py`（`score_decomposition` 块：Q vs H 步分数的
-  Spearman、末端项方差占比、H 步 argmax 在 Q 下的名次、两次重算的排序一致性；见 `gates/README.md`）。
-  **待跑**：30 个 bundle，预期 hopper-mr 上 rho(Q,H)≈0、tailVar% 高、Qrank≈0.5、rho(rep) 高。
+- [x] **(d) 候选评分分解**——已跑完（2.7）：末端项主导、但为噪声而非偏差；P=4 下 H≥1 评分 ≈ 纯噪声。
+- [ ] **验证 BC 预测**：各任务 H=5 (P=4) mixture 分数 vs 数据集 BC 水平（见第 3 节数字）。
+- [ ] **(e) 评分降噪扫描**（gates 内重写一个 `score_candidates` 变体，不改原文件）：在 (d) 同一批状态上
+  比较 ①原配方 ②均值转移（不采样 aleatoric 噪声）③候选间 CRN（同一粒子索引共用成员与噪声）
+  ④tail_samples 4→32 ⑤②+③+④，各在 P∈{4,16,64} 下报 ρ(rep)、ρ(Q,H)、Qrank。哪种组合在 P=4 把
+  ρ(rep) 推到 ≳0.9，就是重跑验证实验前必须换上的配方。
 - [ ] 从 `episodes.jsonl` 比较 hopper-mr H=0 与 H=5 的 episode 长度：H=5 策略在真实环境里是否真的
   在摔（模型没预测到的摔），还是活着但跑得慢。
 - [ ] `--no-tail` 对照（H=5 只用 5 步奖励）作为 (d) 的行为学验证：若 hopper-mr 上 no-tail 不再比 H=0
@@ -199,6 +206,5 @@ H=5 相对 H=0：三个 medium-expert 全部受益（hc-me +35～41，hopper-me 
 - [ ] 后续 evaluate 记录每步活跃分量数，使"有争议状态"分层分析成为可能（需改 evaluate，待 (c) 之后）。
 - [ ] 岔路口 toy 环境按四条决策相关性条件重新设计并验证各条成立。
 
-**exact next step**：运行 (d)（`gates/README.md` 里的 diagnose-score 命令）并读末尾
-`candidate score decomposition` 表；同时从已有 `episodes.jsonl` 比较 hopper-mr H=0/H=5 的
-episode 长度。RQ1 的"提交式 rollout"在 D4RL 上已无机制依据，草案里该论点只能靠构造环境支撑。
+**exact next step**：先用 `mode-probe-runs/<task>/summary/` 核对 BC 预测（5 分钟），再写 (e)。
+RQ1 的"提交式 rollout"在 D4RL 上已无机制依据；验证实验 H≥1 行需在评分降噪后重跑才有解释力。
