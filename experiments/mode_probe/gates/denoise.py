@@ -62,6 +62,8 @@ RECIPES = {
 
 @torch.no_grad()
 def tail_value(critic, behavior, x, g, kind, samples):
+    if critic is None:
+        return x.new_zeros(len(x))
     if kind == 'sample':
         rep = x.repeat_interleave(samples, 0)
         return critic(rep, behavior.sample(rep, g)).reshape(len(x), samples).mean(-1)
@@ -112,7 +114,8 @@ def rollout_scores(x0, first, dyn, behavior, critic, g, *, horizon, gamma, trans
 
 
 @torch.no_grad()
-def score_recipe(states, actions, dyn, behavior, critic, recipe, *, horizon, particles, gamma, seed):
+def score_recipe(states, actions, dyn, behavior, critic, recipe, *, horizon, particles, gamma, seed, reduce=True):
+    """Candidate scores (B, K) averaged over particles, or (B, K, P) with reduce=False."""
     transition, crn, tail, tail_samples = recipe
     B, K, A = actions.shape
     P = particles
@@ -123,12 +126,14 @@ def score_recipe(states, actions, dyn, behavior, critic, recipe, *, horizon, par
         for k in range(K):
             g = torch.Generator(device=states.device).manual_seed(seed)
             first = actions[:, k].repeat_interleave(P, 0)
-            out.append(rollout_scores(x0, first, dyn, behavior, critic, g, **kw).reshape(B, P).mean(-1))
-        return torch.stack(out, -1)
-    g = torch.Generator(device=states.device).manual_seed(seed)
-    x0 = states[:, None, None, :].expand(B, K, P, -1).reshape(B * K * P, -1)
-    first = actions[:, :, None, :].expand(B, K, P, A).reshape(-1, A)
-    return rollout_scores(x0, first, dyn, behavior, critic, g, **kw).reshape(B, K, P).mean(-1)
+            out.append(rollout_scores(x0, first, dyn, behavior, critic, g, **kw).reshape(B, P))
+        scores = torch.stack(out, 1)
+    else:
+        g = torch.Generator(device=states.device).manual_seed(seed)
+        x0 = states[:, None, None, :].expand(B, K, P, -1).reshape(B * K * P, -1)
+        first = actions[:, :, None, :].expand(B, K, P, A).reshape(-1, A)
+        scores = rollout_scores(x0, first, dyn, behavior, critic, g, **kw).reshape(B, K, P)
+    return scores.mean(-1) if reduce else scores
 
 
 @torch.no_grad()

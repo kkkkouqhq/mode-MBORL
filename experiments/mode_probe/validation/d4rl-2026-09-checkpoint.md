@@ -234,10 +234,22 @@ H=5 相对 H=0：三个 medium-expert 全部受益（hc-me +35～41，hopper-me 
 - [x] 验证 BC 预测——不成立（第 3 节），H≥1 策略是被稀释的 Q-倾斜策略；hopper-mr 的损失主体是系统性偏差。
 - [x] **(e) 评分降噪扫描**——已跑完（2.8）：CRN 是零成本最大杠杆；末端动作采样不是噪声源；align 对降噪
   不敏感（分歧是系统性的）。
-- [~] **BC 对照**——已跑；按任务分进程时 `all.json` 互相覆盖（已修：按任务命名 + `--collect`），目前只拿到
-  hc-me：bc_sample 40.2、bc_mean 47.7、bc_top_component 49.9（5 seeds；文献确定性 BC ≈55）。hc-me H=5 ≈63
-  高于三者 → 该任务上模型评估有 ~15–20 分净增益。其余 5 任务待 `--collect`。
-- [ ] **(g) 去噪评分器进 evaluate**（gates 内 wrapper，monkeypatch `planner.score_candidates`，不改原文件）：
+- [x] **BC 对照**——已跑完（6 任务 x 5 seeds x 20 episodes，`bc_control`）：
+
+  | 任务 | bc_sample | bc_mean | bc_top_component | 原 H=5 mixture (P=4) | H=5 − bc_sample |
+  |---|---|---|---|---|---|
+  | hopper-mr | 18.3 | 7.1 | 29.3 | 36.9 | +18.6 |
+  | walker-mr | 22.4 | 32.2 | 39.0 | 65.6 | +43.2 |
+  | hc-mr | 22.1 | 31.8 | 10.1 | 21.0 | **−1.1（无净增益）** |
+  | hopper-me | 46.5 | 53.9 | 54.9 | ≈50 | ≈+3 |
+  | walker-me | 69.1 | 89.7 | 90.7 | ≈80–90 | ≈+15 |
+  | hc-me | 40.2 | 47.7 | 49.9 | ≈63 | ≈+23 |
+
+  读法：hc-mr 上 5 步模型评估完全没有净增益，H=5 ≈ 从 MDN 随机采样；hopper-me 几乎没有（但 H=0 崩溃
+  为 4 分，所以"H=5 比 H=0 好 46"全是 critic 崩溃的功劳，不是模型的）。bc_mean 在 hopper-mr 上只有
+  7.1（确定性均值动作在多分量状态落到两簇之间，立刻摔倒），是"模式平均决策有害"的最直接证据。
+- [x] **(g) 去噪评分器进 evaluate**——已写 `gates/evaluate_denoised.py`（monkeypatch `planner.score_candidates` +
+  cohort id 附加配方；toy 上验证 H=0 与原评估逐位一致）。**待跑**：
   `crn` 与 `ens_mean+comp_tail+crn` 两种，P=4 与 16，`mixture_action` H∈{0,1,5}，三个 replay 任务 x 3 seeds，
   20 episodes，与原 H=0 配对。验证第 3 节的预测（walker-mr 回到 H=0 附近、hopper-mr 不动）。
 - [ ] **(f) 真实环境候选排序审计**（需要 MuJoCo，放在 gates 里新文件）：在数据状态上把 20 个候选各自
@@ -253,6 +265,6 @@ H=5 相对 H=0：三个 medium-expert 全部受益（hc-me +35～41，hopper-me 
 - [ ] 后续 evaluate 记录每步活跃分量数，使"有争议状态"分层分析成为可能（需改 evaluate，待 (c) 之后）。
 - [ ] 岔路口 toy 环境按四条决策相关性条件重新设计并验证各条成立。
 
-**exact next step**：`bc_control --collect` 拿齐 6 任务 BC 基线；写并跑 (g)。(g) 若证实 hopper-mr 不动，
-再做 (f) 判断 Q 与模型谁对。
+**exact next step**：跑 (g)（`gates/README.md` 的 evaluate_denoised 命令）。walker-mr 收回 → 降噪配方成为默认；
+hopper-mr 不动 → 做 (f) 判断 Q 与模型谁对。
 RQ1 的"提交式 rollout"在 D4RL 上已无机制依据；验证实验 H≥1 行需在评分降噪后重跑才有解释力。
