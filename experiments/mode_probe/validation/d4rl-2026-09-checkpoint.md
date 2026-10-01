@@ -163,12 +163,9 @@ H=5 相对 H=0：三个 medium-expert 全部受益（hc-me +35～41，hopper-me 
 ## 8. 待办与下一步
 
 - [x] **(c) 闭环 rollout 驱动方式对比**——已跑完（2.6），机制假设被否定。
-- [ ] **(d) 候选评分分解**（加进 `gates/diagnose.py`，只读 bundle，复用 `planner.proposals` /
-  `score_candidates`）：在留出状态上取 K=20 个 mixture 候选，对每个候选算 (i) H=0 分数 Q(s,a)，
-  (ii) H∈{1,3,5} 的模型分数，并拆成"奖励部分"（critic=None）与"末端部分"，P 取大（64）压掉方差。
-  报告：候选间 H=0 与 H=5 排序的 Spearman 相关、H=5 分数在候选间的方差中末端项占比、H=5 argmax
-  候选在 Q 下的名次、以及 (ii) 换 seed 重算两次的候选排序一致性（信噪比）。预期：hopper-mr 上
-  H=5 与 H=0 排序不相关且由末端项主导；hc-me / hopper-me 上 H=5 与 H=0 排序也不相关但 H=0 本身是坏的。
+- [x] **(d) 候选评分分解**——已加进 `gates/diagnose.py`（`score_decomposition` 块：Q vs H 步分数的
+  Spearman、末端项方差占比、H 步 argmax 在 Q 下的名次、两次重算的排序一致性；见 `gates/README.md`）。
+  **待跑**：30 个 bundle，预期 hopper-mr 上 rho(Q,H)≈0、tailVar% 高、Qrank≈0.5、rho(rep) 高。
 - [ ] 从 `episodes.jsonl` 比较 hopper-mr H=0 与 H=5 的 episode 长度：H=5 策略在真实环境里是否真的
   在摔（模型没预测到的摔），还是活着但跑得慢。
 - [ ] `--no-tail` 对照（H=5 只用 5 步奖励）作为 (d) 的行为学验证：若 hopper-mr 上 no-tail 不再比 H=0
@@ -178,6 +175,6 @@ H=5 相对 H=0：三个 medium-expert 全部受益（hc-me +35～41，hopper-me 
 - [ ] 后续 evaluate 记录每步活跃分量数，使"有争议状态"分层分析成为可能（需改 evaluate，待 (c) 之后）。
 - [ ] 岔路口 toy 环境按四条决策相关性条件重新设计并验证各条成立。
 
-**exact next step**：在 `experiments/mode_probe/gates/diagnose.py` 增加候选评分分解块 (d)，在
-`mode-probe-runs` 的 30 个 bundle 上运行；同时从已有 `episodes.jsonl` 比较 hopper-mr H=0/H=5 的
+**exact next step**：运行 (d)（`gates/README.md` 里的 diagnose-score 命令）并读末尾
+`candidate score decomposition` 表；同时从已有 `episodes.jsonl` 比较 hopper-mr H=0/H=5 的
 episode 长度。RQ1 的"提交式 rollout"在 D4RL 上已无机制依据，草案里该论点只能靠构造环境支撑。
