@@ -196,16 +196,14 @@ H=5 相对 H=0：三个 medium-expert 全部受益（hc-me +35～41，hopper-me 
 - [x] **(c) 闭环 rollout 驱动方式对比**——已跑完（2.6），机制假设被否定。
 - [x] **(d) 候选评分分解**——已跑完（2.7）：末端项主导、但为噪声而非偏差；P=4 下 H≥1 评分 ≈ 纯噪声。
 - [x] 验证 BC 预测——不成立（第 3 节），H≥1 策略是被稀释的 Q-倾斜策略；hopper-mr 的损失主体是系统性偏差。
-- [ ] **真正的 BC 对照**：`evaluate --horizons 0 --candidates 1`（单候选 = 直接从 MDN 采样）跑三个 replay
-  任务各 1 seed，拿到**本 MDN** 的 BC 分数，之后所有 H≥1 结果都对它比。
+- [x] **(e) 评分降噪扫描**——已写 `gates/denoise.py`（9 种配方 x P∈{4,16,64}，baseline 与原评分器逐位一致）。
+  **待跑**：三个 replay 任务 x 5 seeds。看哪种配方在 P=4 把 ρ(rep) 推到 ≳0.9，以及 align 是否收敛到同一值。
+- [x] **真正的 BC 对照**——已写 `gates/bc_control.py`（`evaluate` 不允许单候选，直接采样 MDN，reset seed 与
+  evaluate 配对；sample / mean / top_component 三种）。**待跑**：6 任务 x 5 seeds x 20 episodes。
 - [ ] **(f) 真实环境候选排序审计**（需要 MuJoCo，放在 gates 里新文件）：在数据状态上把 20 个候选各自
   在真实 env 里按 π_b 续期滚 H 步 + 之后再滚足够长（或直接滚到 episode 结束）得到"真值排序"，与
   Q 排序、H=5 模型排序（去噪版）分别算 Spearman。这是唯一能回答"hopper-mr 上到底 Q 对还是模型对"
   的实验；hopper/walker 的 obs 缺 x 坐标，set_state 时 qpos[0] 置 0 即可（奖励只用 x 速度）。
-- [ ] **(e) 评分降噪扫描**（gates 内重写一个 `score_candidates` 变体，不改原文件）：在 (d) 同一批状态上
-  比较 ①原配方 ②均值转移（不采样 aleatoric 噪声）③候选间 CRN（同一粒子索引共用成员与噪声）
-  ④tail_samples 4→32 ⑤②+③+④，各在 P∈{4,16,64} 下报 ρ(rep)、ρ(Q,H)、Qrank。哪种组合在 P=4 把
-  ρ(rep) 推到 ≳0.9，就是重跑验证实验前必须换上的配方。
 - [ ] 从 `episodes.jsonl` 比较 hopper-mr H=0 与 H=5 的 episode 长度：H=5 策略在真实环境里是否真的
   在摔（模型没预测到的摔），还是活着但跑得慢。
 - [ ] `--no-tail` 对照（H=5 只用 5 步奖励）作为 (d) 的行为学验证：若 hopper-mr 上 no-tail 不再比 H=0
@@ -215,6 +213,6 @@ H=5 相对 H=0：三个 medium-expert 全部受益（hc-me +35～41，hopper-me 
 - [ ] 后续 evaluate 记录每步活跃分量数，使"有争议状态"分层分析成为可能（需改 evaluate，待 (c) 之后）。
 - [ ] 岔路口 toy 环境按四条决策相关性条件重新设计并验证各条成立。
 
-**exact next step**：(e) 评分降噪扫描（弄清噪声能压到哪、hopper-mr 去噪后与 Q 的差距有多大），
-并行跑真正的 BC 对照；之后视 (e) 结果决定是否做 (f)。
+**exact next step**：跑 (e)（`gates/README.md` 的 denoise 命令，三个 replay 任务）和 BC 对照（bc_control，
+全部 6 任务），把两份 summary.txt 一起分析；之后视 (e) 的 align 是否收敛决定是否做 (f)。
 RQ1 的"提交式 rollout"在 D4RL 上已无机制依据；验证实验 H≥1 行需在评分降噪后重跑才有解释力。
