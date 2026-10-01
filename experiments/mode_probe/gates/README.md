@@ -221,3 +221,40 @@ CUDA_VISIBLE_DEVICES=3 python -m experiments.mode_probe.gates.bc_control \
 `summary.json`；多 bundle 末尾按任务打印三种策略的均值。读法：`bc_sample` 是"评分无信息"的下界，
 所有 H≥1 分数减去它才是"模型评估带来的净增益"；`bc_mean` / `bc_top_component` 显示确定性化本身
 值多少分（replay 数据上通常明显高于 `bc_sample`）。
+
+### (g) 去噪评分器进真实环境 `evaluate_denoised.py`（需要 MuJoCo）
+
+(e) 只说明排序能稳到什么程度，不说明稳了之后策略好不好。这个 wrapper 在导入时把
+`planner.score_candidates` 换成 `denoise.py` 里的配方（monkeypatch，不改原文件），然后跑原来的
+`evaluate_bundle`：同一批 evaluation seed、同一批候选、同一个 H=0 对照，episode 级配对。cohort id
+附加了配方和 P，不会与原评分器的结果混淆。H=0 仍走原始 critic 路径（与 `mode-probe-runs` 里的
+H=0 逐位一致，可作自检）。
+
+```bash
+mkdir -p $MBORL_DATA_ROOT/mode-probe-gates/denoised-eval
+CUDA_VISIBLE_DEVICES=2 python -m experiments.mode_probe.gates.evaluate_denoised \
+    --runs-root $MBORL_DATA_ROOT/mode-probe-runs \
+    --tasks hopper-medium-replay-v2 walker2d-medium-replay-v2 halfcheetah-medium-replay-v2 \
+    --seeds 0 1 2 --recipes crn ens_mean+comp_tail+crn --particles 4 16 --horizons 1 5 \
+    --output $MBORL_DATA_ROOT/mode-probe-gates/denoised-eval --device cuda \
+    --bc-root $MBORL_DATA_ROOT/mode-probe-gates/bc-control \
+    2>&1 | tee $MBORL_DATA_ROOT/mode-probe-gates/denoised-eval/summary.txt
+
+# 只重新汇总（跑完或中途）：
+python -m experiments.mode_probe.gates.evaluate_denoised \
+    --runs-root $MBORL_DATA_ROOT/mode-probe-runs --output $MBORL_DATA_ROOT/mode-probe-gates/denoised-eval \
+    --bc-root $MBORL_DATA_ROOT/mode-probe-gates/bc-control --summarize-only
+```
+
+输出目录 `<recipe>_p<P>/<task>/seed_k/episodes.jsonl`，可续跑（已有的跳过），崩溃的目录改名 `.failed`。
+末尾表每行一个 (配方, P, 任务, H)：
+
+| 列 | 含义 |
+|---|---|
+| `score` | 去噪评分器的归一化分数（seed 均值的均值） |
+| `orig H=0` / `diff` / `CI` | 原评估里同 seed 的 H=0 对照、逐 seed 配对差及其 bootstrap CI |
+| `orig same-H` | 原评分器（baseline 配方、P=4）在同一 H 的分数——去噪带来的净变化 = `score − orig same-H` |
+| `bc_sample` | `bc_control` 的 MDN 采样基线——`score − bc_sample` 是模型评估的净增益 |
+
+预测（见 checkpoint 第 3 节）：walker-mr 的 `diff` 应从 −24 收到 ±5 以内；hopper-mr 应仍在 −45 左右；
+hc-mr 小幅改善。hopper-mr 若不动，就进入 (f)。
