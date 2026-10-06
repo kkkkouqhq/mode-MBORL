@@ -234,6 +234,8 @@ cohort 隔离按预期工作。
   `h0`、`h<H>_<state|reward><coef>`；未完成臂标 `!` 并排除。
 - `experiments/mode_probe/gates/diagnose.py`：门 2（多模态、重叠、持续性、episode 划分、
   medium/expert 标签恢复、不确定性量纲、开环 k 步误差）。
+- `experiments/mode_probe/gates/denoise.py`（(e)）、`bc_control.py`（BC 对照）、`evaluate_denoised.py`（(g)）、
+  `bellman_residual.py`（(f0)）、`real_env_audit.py`（(f)）。
 - `experiments/mode_probe/gates/README.md`：用法与读表。
 - 分支：`cursor/mode-probe-batch-runner-b308`（基于 `experiment/mode-aware-validation`，PR #2）。
 
@@ -294,16 +296,18 @@ cohort 隔离按预期工作。
   7.1（确定性均值动作在多分量状态落到两簇之间，立刻摔倒），是"模式平均决策有害"的最直接证据。
 - [x] **(g) 去噪评分器进 evaluate**——已跑完（2.9）：walker-mr 收回（方差），hopper-mr 不动、hc-mr 去噪后更差
   （系统性偏差，且噪声曾是保守正则）；一步确定性回传在 hopper-mr 上就有 −18 的纯偏差。
-- [ ] **(f0) critic Bellman 残差**（不需要模拟器，先做）：在留出数据转移 (s,a,r,s') 上算
-  δ = Q(s,a) − r − γ·E_{a'~π_b}Q(s',a')，报告 sd(δ) 与同状态候选间 Q 展幅（1–3.9）之比，以及按 a 的候选排序
-  Q(s,a_k) vs r̂ + γE Q(ŝ'_k,a') 在**真实 s'（仅数据动作可得）**上的一致性。若 sd(δ) 与候选 Q 展幅同量级，
-  (g) 的 H=1 偏差主体就是 critic 自身不一致，与模型无关。
-- [ ] **(f) 真实环境候选排序审计**（需要 MuJoCo，放在 gates 里新文件）：在数据状态上把 20 个候选各自
-  在真实 env 里按 π_b 续期滚 H 步 + 之后再滚足够长（或直接滚到 episode 结束）得到"真值排序"，与
-  Q 排序、H=5 模型排序（去噪版）分别算 Spearman。这是唯一能回答"hopper-mr 上到底 Q 对还是模型对"
-  的实验；hopper/walker 的 obs 缺 x 坐标，set_state 时 qpos[0] 置 0 即可（奖励只用 x 速度）。
-  (g) 之后加三个分解臂：H=1 用真实 s'、真实 r 替换 ŝ'、r̂（逐项归因 (i)(ii)）；H=5 真实 env 转移 + FQE 末端
-  （模型误差为零时 H 步评分是否仍输给 Q，即末端项是否是罪魁）。
+- [ ] **(f0) critic Bellman 残差**——已写 `gates/bellman_residual.py`（toy 上跑通），**待跑**（不需要模拟器，
+  几分钟）：留出转移上 δ_true = Q − [r + γ(1−d)V(s')]、δ_model（(g) 的 H=1 回传）、rMAE、tailshift =
+  V(ŝ')−V(s')，全部以候选间 Q 展幅 sd_Q 为尺度。sd(δ_true)/sd_Q ≳ 1 → critic 自身不自洽；
+  γ·sd(tailshift)/sd_Q ≳ 1 → 一步模型误差足以打乱排序。上界归因，只能排除。
+- [ ] **(f) 真实环境候选排序审计**——已写 `gates/real_env_audit.py`（toy 假环境上跑通），**待跑**（需要 MuJoCo，
+  每 bundle 几分钟）：K=20 候选在真实 env 里 a_k + π_b 续期 L=300 步 x R=4 的折扣回报为真值，对
+  `Q`、`real_H+tail`（零模型误差的 H 步评分）、`real_H_reward`、`real_H1`/`swap_r`/`swap_s`/`det_model_H1`
+  （H=1 逐项归因）、`model:crn@16`、`model:ens_mean+comp_tail+crn@16` 分别报告 ρ(truth)、Trank、dV、deadH。
+  自检：truth 分半 ρ(rep)、obs 重建误差、记录动作回放误差。判读见 gates/README (f) 节。
+  **预测**：hopper-mr 上 `Q` 的 ρ(truth) 明显高于所有模型评分器；`real_H+tail` 介于两者之间（末端 critic 在
+  非数据动作到达的状态上有误差，但没有模型复合误差）；`real_H1` ≈ `Q`（一步真实回传应与 Q 接近，若不是则
+  critic 不自洽）；walker-mr 上 `model:crn@16` 的 ρ(truth) 接近 `Q`。
 - [ ] 从 `episodes.jsonl` 比较 hopper-mr H=0 与 H=5 的 episode 长度：H=5 策略在真实环境里是否真的
   在摔（模型没预测到的摔），还是活着但跑得慢。
 - [ ] `--no-tail` 对照（H=5 只用 5 步奖励）作为 (d) 的行为学验证：若 hopper-mr 上 no-tail 不再比 H=0
@@ -313,7 +317,7 @@ cohort 隔离按预期工作。
 - [ ] 后续 evaluate 记录每步活跃分量数，使"有争议状态"分层分析成为可能（需改 evaluate，待 (c) 之后）。
 - [ ] 岔路口 toy 环境按四条决策相关性条件重新设计并验证各条成立。
 
-**exact next step**：(g) 已跑完，走 hopper-mr 不动的分支：先做 (f0)（数据上的 critic Bellman 残差，不需要
-MuJoCo），再做 (f)（真实 env 置态排序审计 + H=1 逐项归因）。CRN 作为 planner 默认进草案；
-`ens_mean` 类完全确定性配方在未通过 (f) 之前不用。
+**exact next step**：跑 (f0) 和 (f)（命令在 gates/README.md 对应节）。(f0) 先出，看 δ_true 与 tailshift 哪个
+与 sd_Q 同量级；(f) 的 `Q` / `real_H+tail` / `model:*` 三行 ρ(truth) 决定罪魁是末端 critic 还是模型。
+CRN 作为 planner 默认进草案；`ens_mean` 类完全确定性配方在未通过 (f) 之前不用。
 RQ1 的"提交式 rollout"在 D4RL 上已无机制依据；验证实验 H≥1 行需在评分降噪后重跑才有解释力。

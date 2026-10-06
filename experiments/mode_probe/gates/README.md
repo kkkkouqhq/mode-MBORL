@@ -258,3 +258,93 @@ python -m experiments.mode_probe.gates.evaluate_denoised \
 
 预测（见 checkpoint 第 3 节）：walker-mr 的 `diff` 应从 −24 收到 ±5 以内；hopper-mr 应仍在 −45 左右；
 hc-mr 小幅改善。hopper-mr 若不动，就进入 (f)。
+
+结果（2026-10-06）：walker-mr 成立（−7.5 / −3.6）；hopper-mr 不动（−51）；hc-mr 不变，完全去噪配方反而掉到
+7.6–9.2。一步**完全确定**的模型回传在 hopper-mr 上就有 −18 的偏差，于是进入 (f0)/(f)。
+
+### (f0) critic Bellman 残差与一步模型误差 `bellman_residual.py`（不需要模拟器）
+
+(g) 的 H=1 确定性配方 r̂(s,a) + γ Σ_u α_u Q(ŝ', tanh μ_u) 没有任何采样，却比 Q(s,a) 差 18 分。差距只能来自
+(i) 奖励模型 r̂、(ii) 转移模型 ŝ'、(iii) critic 自己在**真实**转移上不满足 Bellman 方程。这一块在留出
+转移 (s, a, r, s') 上分别量这三项，并全部换算成"候选间 Q 展幅 sd_Q"的倍数（排序意义上的尺度）：
+
+```bash
+mkdir -p $MBORL_DATA_ROOT/mode-probe-gates/bellman
+CUDA_VISIBLE_DEVICES=2 python -m experiments.mode_probe.gates.bellman_residual \
+    --runs-root $MBORL_DATA_ROOT/mode-probe-runs \
+    --tasks hopper-medium-replay-v2 walker2d-medium-replay-v2 halfcheetah-medium-replay-v2 \
+    --output $MBORL_DATA_ROOT/mode-probe-gates/bellman --device cuda \
+    2>&1 | tee $MBORL_DATA_ROOT/mode-probe-gates/bellman/summary.txt
+# 默认每个 bundle 20000 条留出转移，末端 V 用 32 个 a' 采样（sample）和 Σ α Q(·, tanh μ)（component_mean）各算一遍
+```
+
+| 列 | 含义 | 看什么 |
+|---|---|---|
+| `Q` / `sd_Q` | 数据动作上的 Q 均值 / 同一状态 K=20 个候选的 Q 展幅均值 | sd_Q 是排序尺度：任何项的 sd 与它同量级就足以打乱排序 |
+| `d_true` 均值 / `sd` / `/sdQ` | δ = Q(s,a) − [r + γ(1−d)V(s')]，**真实** s' | sd/sdQ ≳ 1 → critic 自己不自洽到无法区分候选，H≥1 偏差是 critic 问题 |
+| `d_model` | 同上，但用 r̂、ŝ'（集成均值）、模型终止——正是 (g) 的 H=1 回传 | 与 d_true 比：多出来的部分是模型贡献 |
+| `rMAE` / `/sdQ` | 单步奖励误差 | 与 sd_Q 比 |
+| `tailshift` 均值 / `sd` / `g*sd/sdQ` | V(ŝ') − V(s')：一步转移误差透过 critic 看到的末端值位移 | γ·sd/sdQ ≳ 1 → 一步模型误差就能打乱排序，是模型问题 |
+| `falseT` / `missT` | 模型判终止而数据没有 / 反之 | hopper 终止边界 |
+
+这是**上界归因**：在同一状态对所有动作恒定的残差不影响排序，所以这里只能排除，不能定罪；
+真正的排序效应由 (f) 测。
+
+### (f) 真实环境候选排序审计 `real_env_audit.py`（需要 MuJoCo）
+
+到 (g) 为止，所有比较都是"H 步模型分数 vs H=0 的 Q"，两者都不是真值。这一块把 planner 自己的 K 个
+mixture 候选放进**真实模拟器**：从留出数据状态重建 MuJoCo 状态（obs = [qpos[1:], qvel]，未观测的 x
+坐标置 0，不进奖励和终止），每个候选执行 a_k 后用**同一个冻结的 π_b**（学到的 MDN）续期 L 步，折扣
+回报对 R 次重复取均值，就是 Q^{π_b}(s, a_k) 的蒙特卡洛真值——critic 和模型评分都在试图排序的那个量。
+
+| 评分器 | 内容 | 回答什么 |
+|---|---|---|
+| `truth` | 真实 env，a_k 然后 π_b 滚 L 步（默认 300），折扣，R=4 次均值 | 参照；它自己的分半 ρ(rep) 一并打印 |
+| `Q` | critic(s, a_k) | H=0 planner 用的排序 |
+| `real_H+tail` | 真实 env 滚 H 步 + γ^H·V(s_H)（FQE 末端，默认 32 个 a' 采样） | **模型误差为零**时的 H 步评分：若它也输给 Q，罪魁是末端 critic，不是模型 |
+| `real_H_reward` | 真实 env H 步折扣奖励，无末端 | `--no-tail` 的零模型误差版 |
+| `real_H1` | r_1 + γ V_comp(s_1)，真 r、真 s' | 一步回传、零模型误差 |
+| `swap_r` | 真 r_1 + γ V_comp(ŝ_1) | 只保留转移误差 |
+| `swap_s` | r̂ + γ V_comp(真 s_1) | 只保留奖励误差 |
+| `det_model_H1` | r̂ + γ V_comp(ŝ_1) | (g) 的 `ens_mean+comp_tail` 在 H=1 的分数（逐位同形式） |
+| `model:<recipe>@P` | `denoise.py` 配方在 H 步的模型分数 | (g) 实际跑的评分器 |
+
+```bash
+mkdir -p $MBORL_DATA_ROOT/mode-probe-gates/real-env-audit
+# 每个 bundle 约 64 状态 x 20 候选 x 4 重复 x 300 步 = 150 万次 env.step，几分钟；三个任务 x 3 seeds 分两张卡
+CUDA_VISIBLE_DEVICES=2 python -m experiments.mode_probe.gates.real_env_audit \
+    --runs-root $MBORL_DATA_ROOT/mode-probe-runs --tasks hopper-medium-replay-v2 halfcheetah-medium-replay-v2 \
+    --seeds 0 1 2 --output $MBORL_DATA_ROOT/mode-probe-gates/real-env-audit --device cuda \
+    2>&1 | tee $MBORL_DATA_ROOT/mode-probe-gates/real-env-audit/summary_hopper_hc.txt
+CUDA_VISIBLE_DEVICES=3 python -m experiments.mode_probe.gates.real_env_audit \
+    --runs-root $MBORL_DATA_ROOT/mode-probe-runs --tasks walker2d-medium-replay-v2 \
+    --seeds 0 1 2 --output $MBORL_DATA_ROOT/mode-probe-gates/real-env-audit --device cuda \
+    2>&1 | tee $MBORL_DATA_ROOT/mode-probe-gates/real-env-audit/summary_walker.txt
+
+# 全部跑完后汇总（已有 audit.json 的 bundle 会被跳过，可续跑）：
+python -m experiments.mode_probe.gates.real_env_audit \
+    --output $MBORL_DATA_ROOT/mode-probe-gates/real-env-audit --summarize-only \
+    2>&1 | tee $MBORL_DATA_ROOT/mode-probe-gates/real-env-audit/summary.txt
+```
+
+可调：`--states 64 --candidates 20 --repeats 4 --horizon 5 --truth-horizon 300 --recipes crn ens_mean+comp_tail+crn
+--particles 16 --tail sample --tail-samples 32 --pool 80`（`--pool` 是同时存在的 env 实例数，内存紧就调小）。
+
+每个 bundle 的标题行先看三项自检：`truth rho(rep)`（参照自身的分半可靠性，太低就加 `--repeats`）、
+`recon err`（重建 obs 与数据 obs 的最大差，应 ≈0）、`replay s' err`（置态后执行**数据里记录的动作**，
+与数据里记录的 s' 比，应 ≈1e-5 量级；大了说明状态重建不忠实，例如 qvel 被裁剪过）。
+
+| 列 | 含义 | 看什么 |
+|---|---|---|
+| `rho(truth)` | 该评分器排序与真值排序的 Spearman | **这才是评分器好坏的标准** |
+| `rho(Q)` | 与 Q 排序的 Spearman | 连接 (d)/(e) 的数字 |
+| `Trank` / `Tregret` | 该评分器 argmax 在真值下的归一化名次 / 遗憾（0 最好，0.5 随机） | |
+| `dV` | truth[argmax X] − truth[argmax Q]，回报单位 | 每个决策用 X 代替 Q 的真实代价；`truth` 行的 dV 是 Q 的改进空间 |
+| `deadH` / `deadL` | 该评分器选中候选在 H / L 步内终止的重复比例 | hopper 上"选中的动作是不是真的会摔" |
+
+判读（hopper-mr）：
+- `Q` 的 rho(truth) 高、`real_H+tail` 低 → 即使模型完美，FQE 末端在非数据动作到达的状态上也是错的；
+  修末端价值（IQL expectile V / 把末端放回数据状态），不修模型。
+- `real_H+tail` ≈ `Q`、`model:*` 低 → 模型是罪魁；再看 `swap_r` vs `swap_s` 是奖励还是转移。
+- `Q` 的 rho(truth) 也低 → Q 也不是好的排序器，H=0 的 90 分另有来源（看 `dV`、`deadH`）。
+- walker-mr 作对照：那里 (g) 已证明去噪后模型评分可用，`model:crn@16` 的 rho(truth) 应接近 `Q`。
