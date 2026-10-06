@@ -327,17 +327,26 @@ python -m experiments.mode_probe.gates.real_env_audit \
     2>&1 | tee $MBORL_DATA_ROOT/mode-probe-gates/real-env-audit/summary.txt
 ```
 
-可调：`--states 64 --candidates 20 --repeats 4 --horizon 5 --truth-horizon 300 --recipes crn ens_mean+comp_tail+crn
---particles 16 --tail sample --tail-samples 32 --pool 80`（`--pool` 是同时存在的 env 实例数，内存紧就调小）。
+可调：`--states 32 --candidates 20 --repeats 32 --horizon 5 --truth-horizon 300 --recipes crn ens_mean+comp_tail+crn
+--particles 16 --tail sample --tail-samples 32 --pool 80 [--no-crn]`（`--pool` 是同时存在的 env 实例数，内存紧就调小）。
 
-每个 bundle 的标题行先看三项自检：`truth rho(rep)`（参照自身的分半可靠性，太低就加 `--repeats`）、
-`recon err`（重建 obs 与数据 obs 的最大差，应 ≈0）、`replay s' err`（置态后执行**数据里记录的动作**，
-与数据里记录的 s' 比，应 ≈1e-5 量级；大了说明状态重建不忠实，例如 qvel 被裁剪过）。
+**参照本身是噪声的，先看可靠性。** 第一次运行（64 状态 x R=4，无 CRN）得到的 truth 分半相关只有
+0.06–0.10（hc 0.01）：数据状态上 20 个候选首动作的真值差只有几个奖励单位（Q 展幅 sd≈4），而 300 步
+随机续期的回报 sd 有几十。为此默认改为 R=32、续期用**候选间公共随机数**（CRN，与 (e) 同一思想：
+第 j 次重复在每一步对所有候选用同一组分量抽样均匀数和高斯噪声），H 步真实臂改用**独立**的短 rollout
+（原版与参照共用同一批轨迹，`real_H+tail` 的 ρ(truth) 被共享噪声抬高，不可信）。先在一个 bundle 上
+试跑，标题行里 `reliability`（Spearman–Brown 校正后的参照可靠性）不到 0.5 就继续加 `--repeats`、减 `--states`。
+
+每个 bundle 的标题行自检：`truth split-half -> reliability`、`clipped-vel states`（obs 里有被裁剪到 ±10 的
+速度分量的状态比例；这些状态重建出来是另一个合法物理状态，所有评分器看到的仍是同一个 s，不影响审计，
+但会让 `replay s' err` 变大）、`recon err`（应 ≈0）、`replay s' err`（置态后执行**数据里记录的动作**，与数据
+s' 比；hc 应 ~1e-6，hopper/walker 的均值被裁剪状态抬高属正常）。
 
 | 列 | 含义 | 看什么 |
 |---|---|---|
-| `rho(truth)` | 该评分器排序与真值排序的 Spearman | **这才是评分器好坏的标准** |
-| `rho(Q)` | 与 Q 排序的 Spearman | 连接 (d)/(e) 的数字 |
+| `rho(truth)` | 该评分器排序与真值排序的 Spearman | 受参照噪声衰减，只能横向比 |
+| `rho*` | rho(truth)/√reliability，对无噪声参照的估计 | **这才是评分器好坏的标准**；reliability 太低时不稳 |
+| `rho(Q)` | 与 Q 排序的 Spearman | 连接 (d)/(e) 的数字；对确定性评分器（`real_H1` 等）无噪声 |
 | `Trank` / `Tregret` | 该评分器 argmax 在真值下的归一化名次 / 遗憾（0 最好，0.5 随机） | |
 | `dV` | truth[argmax X] − truth[argmax Q]，回报单位 | 每个决策用 X 代替 Q 的真实代价；`truth` 行的 dV 是 Q 的改进空间 |
 | `deadH` / `deadL` | 该评分器选中候选在 H / L 步内终止的重复比例 | hopper 上"选中的动作是不是真的会摔" |

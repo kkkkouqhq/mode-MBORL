@@ -22,8 +22,18 @@ Scorers (per state, K candidates):
   model:<recipe>@P denoise.py recipe at H with P particles                      = what (g) actually ran
 V_comp(s) = sum_u alpha_u(s) Q(s, tanh mu_u(s)); s_hat_1 is the ensemble-mean prediction.
 
+The reference is noisy: at data states the K first actions differ in true value by a
+few reward units while a 300-step stochastic continuation has a return sd of tens of
+units. Two things keep the reference usable: (1) common random numbers -- repeat j
+reuses the same continuation noise for every candidate (default; --no-crn to disable),
+and (2) the split-half reliability of the reference is printed and used to
+attenuation-correct every rho (column rho*). The H-step real-env arms use independent
+short rollouts so they share no realized noise with the reference. Run a pilot and raise
+--repeats until the reliability is well above the differences you want to resolve.
+
 Per scorer X (averaged over states):
   rho(truth)  Spearman(truth, X)                    how well X ranks candidates by their real value
+  rho*        rho(truth) / sqrt(reliability)        the same against a noise-free reference (estimate)
   rho(Q)      Spearman(Q, X)                        link to (d)/(e)
   Trank       normalized rank of argmax X under truth (0 best, 0.5 random)
   Tregret     normalized regret of argmax X under truth
@@ -88,23 +98,34 @@ def v_component(critic, behavior, x):
 
 
 @torch.no_grad()
-def real_rollouts(envs, behavior, obs0, actions, *, repeats, horizon, truth_horizon, gamma, g, reset_seed, device):
-    """Roll every (candidate, repeat) pair from obs0 in lockstep across the env pool.
+def sample_crn(behavior, states, u, eps):
+    """MDN sample driven by externally supplied uniforms (component) and normals (within-component)."""
+    alpha, mu, std = behavior.components(states)
+    idx = (u[:, None] > alpha.cumsum(-1)).sum(-1).clamp(max=alpha.shape[1] - 1)
+    rows = torch.arange(len(states), device=states.device)
+    return torch.tanh(mu[rows, idx] + std[rows, idx] * eps)
 
-    Returns dict of (K, R) arrays: ret_H, alive_H, ret_L, alive_L, r1, alive1, and
-    (K, R, D) arrays s_H, s1.
+
+@torch.no_grad()
+def real_rollouts(envs, behavior, obs0, actions, *, repeats, length, gamma, g, reset_seed, device, crn=True):
+    """Roll every (candidate, repeat) pair from obs0 for `length` steps in lockstep across the env pool.
+
+    With crn=True, repeat j uses the same continuation random numbers (component
+    uniform + Gaussian) at every step for all K candidates, so ranking noise from the
+    continuation cancels to the extent trajectories stay close (common random numbers).
+    Returns dict of (K, R) arrays: ret, alive, r1, alive1, and (K, R, D) arrays s_end, s1.
     """
-    if horizon > truth_horizon:
-        raise ValueError('horizon must not exceed truth_horizon.')
-    K = len(actions)
+    K, A = actions.shape
     R = repeats
     D = len(obs0)
     pairs = [(k, j) for k in range(K) for j in range(R)]
-    out = dict(ret_H=np.zeros((K, R)), alive_H=np.ones((K, R), bool), ret_L=np.zeros((K, R)),
-               alive_L=np.ones((K, R), bool), r1=np.zeros((K, R)), alive1=np.ones((K, R), bool),
-               s_H=np.zeros((K, R, D), np.float32), s1=np.zeros((K, R, D), np.float32), recon_err=0.)
+    out = dict(ret=np.zeros((K, R)), alive=np.ones((K, R), bool), r1=np.zeros((K, R)), alive1=np.ones((K, R), bool),
+               s_end=np.zeros((K, R, D), np.float32), s1=np.zeros((K, R, D), np.float32), recon_err=0.)
+    U = torch.rand((length, R), generator=g, device=device)
+    E = torch.randn((length, R, A), generator=g, device=device)
     for start in range(0, len(pairs), len(envs)):
         group = pairs[start:start + len(envs)]
+        reps = torch.as_tensor([j for _, j in group], device=device)
         obs = np.zeros((len(group), D), np.float32)
         alive = np.ones(len(group), bool)
         ret = np.zeros(len(group))
@@ -112,14 +133,18 @@ def real_rollouts(envs, behavior, obs0, actions, *, repeats, horizon, truth_hori
             env.reset(reset_seed)
             obs[i] = env.set_observation(obs0)
             out['recon_err'] = max(out['recon_err'], float(np.abs(obs[i] - obs0).max()))
-        for t in range(truth_horizon):
+        for t in range(length):
             if t == 0:
                 a = np.stack([actions[k] for k, _ in group])
             else:
-                a = np.zeros((len(group), actions.shape[1]), np.float32)
+                a = np.zeros((len(group), A), np.float32)
                 idx = np.flatnonzero(alive)
                 if len(idx):
-                    a[idx] = behavior.sample(torch.as_tensor(obs[idx], device=device), g).cpu().numpy()
+                    s = torch.as_tensor(obs[idx], device=device)
+                    if crn:
+                        a[idx] = sample_crn(behavior, s, U[t, reps[idx]], E[t, reps[idx]]).cpu().numpy()
+                    else:
+                        a[idx] = behavior.sample(s, g).cpu().numpy()
             for i in np.flatnonzero(alive):
                 nxt, r, terminal, timeout, _ = envs[i].step(a[i])
                 if timeout:
@@ -132,15 +157,16 @@ def real_rollouts(envs, behavior, obs0, actions, *, repeats, horizon, truth_hori
                     out['alive1'][k, j] = not terminal
                 if terminal:
                     alive[i] = False
-            if t < horizon:
-                # Overwritten every step up to H, so a group that dies out early still has its H-step record.
-                for i, (k, j) in enumerate(group):
-                    out['ret_H'][k, j], out['alive_H'][k, j], out['s_H'][k, j] = ret[i], alive[i], obs[i]
             if not alive.any():
                 break
         for i, (k, j) in enumerate(group):
-            out['ret_L'][k, j], out['alive_L'][k, j] = ret[i], alive[i]
+            out['ret'][k, j], out['alive'][k, j], out['s_end'][k, j] = ret[i], alive[i], obs[i]
     return out
+
+
+def spearman_brown(split_half):
+    """Reliability of the full-R mean from the split-half correlation of two R/2 means."""
+    return 2 * split_half / (1 + split_half) if split_half > -1 else 0.
 
 
 @torch.no_grad()
@@ -197,6 +223,10 @@ def audit_bundle(bundle_path, data_path, env_id, output, args):
     g = torch.Generator(device=device).manual_seed(args.seed + 7)
     actions_np = actions.cpu().numpy()
     obs_np = states.cpu().numpy()
+    nq = envs[0].nq
+    # Velocities at +-10 were clipped when the dataset was recorded; the reconstructed state is then a
+    # different (still valid) physical state, and the replay check will flag it.
+    clipped_fraction = float((np.abs(obs_np[:, nq - 1:]) >= 10 - 1e-6).any(-1).mean())
     acc = {k: np.zeros((N, K)) for k in ('truth', 'truth_a', 'truth_b', 'real_H+tail', 'real_H_reward', 'real_H1',
                                           'swap_r', 'swap_s', 'deadH', 'deadL')}
     recon, replay_obs, replay_r = [], [], []
@@ -206,20 +236,24 @@ def audit_bundle(bundle_path, data_path, env_id, output, args):
             replay = replay_check(envs[0], data, pick[n])
             replay_obs.append(replay[0])
             replay_r.append(replay[1])
-            ro = real_rollouts(envs, behavior, obs_np[n], actions_np[n], repeats=R, horizon=H, truth_horizon=L,
-                               gamma=gamma, g=g, reset_seed=args.seed + n, device=device)
-            recon.append(ro['recon_err'])
-            acc['truth'][n] = ro['ret_L'].mean(1)
+            tr = real_rollouts(envs, behavior, obs_np[n], actions_np[n], repeats=R, length=L, gamma=gamma, g=g,
+                               reset_seed=args.seed + n, device=device, crn=not args.no_crn)
+            # The H-step arms use INDEPENDENT short rollouts, so they share no realized noise with the reference.
+            hs = real_rollouts(envs, behavior, obs_np[n], actions_np[n], repeats=R, length=H, gamma=gamma, g=g,
+                               reset_seed=args.seed + n, device=device, crn=not args.no_crn)
+            recon.append(max(tr['recon_err'], hs['recon_err']))
+            acc['truth'][n] = tr['ret'].mean(1)
             half = max(1, R // 2)
-            acc['truth_a'][n] = ro['ret_L'][:, :half].mean(1)
-            acc['truth_b'][n] = ro['ret_L'][:, half:].mean(1) if R > 1 else ro['ret_L'][:, :half].mean(1)
-            acc['deadH'][n] = 1 - ro['alive_H'].mean(1)
-            acc['deadL'][n] = 1 - ro['alive_L'].mean(1)
-            acc['real_H_reward'][n] = ro['ret_H'].mean(1)
-            s_H = torch.as_tensor(ro['s_H'].reshape(K * R, -1), device=device)
+            acc['truth_a'][n] = tr['ret'][:, :half].mean(1)
+            acc['truth_b'][n] = tr['ret'][:, half:].mean(1) if R > 1 else tr['ret'][:, :half].mean(1)
+            acc['deadH'][n] = 1 - hs['alive'].mean(1)
+            acc['deadL'][n] = 1 - tr['alive'].mean(1)
+            acc['real_H_reward'][n] = hs['ret'].mean(1)
+            s_H = torch.as_tensor(hs['s_end'].reshape(K * R, -1), device=device)
             tail = tail_value(critic, behavior, s_H, g, args.tail, args.tail_samples).reshape(K, R).cpu().numpy()
-            acc['real_H+tail'][n] = (ro['ret_H'] + gamma ** H * ro['alive_H'] * tail).mean(1)
+            acc['real_H+tail'][n] = (hs['ret'] + gamma ** H * hs['alive'] * tail).mean(1)
             # MuJoCo is deterministic: the first step is identical across repeats; use repeat 0.
+            ro = hs
             s1 = torch.as_tensor(ro['s1'][:, 0], device=device)
             v1 = v_component(critic, behavior, s1).cpu().numpy()
             r1, alive1 = ro['r1'][:, 0], ro['alive1'][:, 0].astype(float)
@@ -246,11 +280,16 @@ def audit_bundle(bundle_path, data_path, env_id, output, args):
     q_choice = q.argmax(-1)
     truth_q = truth.gather(1, q_choice[:, None]).squeeze(1)
     dead_H, dead_L = t(acc['deadH']), t(acc['deadL'])
+    split_half = float(spearman_rows(t(acc['truth_a']), t(acc['truth_b'])).mean())
+    reliability = spearman_brown(split_half)
     for name in order:
         x = all_scores[name]
         choice = x.argmax(-1)
+        rho = float(spearman_rows(truth, x).mean())
         rows.append(dict(scorer=name,
-                         spearman_truth=float(spearman_rows(truth, x).mean()),
+                         spearman_truth=rho,
+                         # Attenuation-corrected: what rho would be against a noise-free reference.
+                         spearman_truth_corrected=rho / reliability ** .5 if reliability > 0 and name != 'truth' else (1. if name == 'truth' else None),
                          spearman_q=float(spearman_rows(q, x).mean()),
                          truth_rank=float(_normalized_rank_of_chosen(truth, choice).mean()),
                          truth_regret=float(_normalized_regret_of_chosen(truth, choice).mean()),
@@ -259,9 +298,10 @@ def audit_bundle(bundle_path, data_path, env_id, output, args):
                          dead_within_L=float(dead_L.gather(1, choice[:, None]).mean())))
     report = dict(bundle=str(bundle_path), task=env_id, seed=int(ckpt['config']['seed']), states=N, candidates=K,
                   repeats=R, horizon=H, truth_horizon=L, gamma=gamma, tail=args.tail, tail_samples=args.tail_samples,
-                  truth_split_half_spearman=float(spearman_rows(t(acc['truth_a']), t(acc['truth_b'])).mean()),
+                  crn=not args.no_crn, truth_split_half_spearman=split_half, truth_reliability=reliability,
                   truth_candidate_sd=float(truth.std(-1).mean()), q_candidate_sd=float(q.std(-1).mean()),
                   mean_dead_within_H=float(dead_H.mean()), mean_dead_within_L=float(dead_L.mean()),
+                  clipped_velocity_fraction=clipped_fraction,
                   reconstruction_obs_error_max=float(max(recon)),
                   replay_next_obs_error_mean=float(np.mean(replay_obs)), replay_next_obs_error_max=float(np.max(replay_obs)),
                   replay_reward_error_mean=float(np.mean(replay_r)),
@@ -276,17 +316,21 @@ def audit_bundle(bundle_path, data_path, env_id, output, args):
 
 def print_table(rows, header):
     print(header)
-    print(f"  {'scorer':<34} {'rho(truth)':>10} {'rho(Q)':>7} {'Trank':>6} {'Tregret':>7} {'dV':>8} {'deadH':>6} {'deadL':>6}")
+    print(f"  {'scorer':<34} {'rho(truth)':>10} {'rho*':>6} {'rho(Q)':>7} {'Trank':>6} {'Tregret':>7} {'dV':>8} {'deadH':>6} {'deadL':>6}")
     for r in rows:
-        print(f"  {r['scorer']:<34} {r['spearman_truth']:>10.3f} {r['spearman_q']:>7.3f} {r['truth_rank']:>6.3f} "
+        c = r.get('spearman_truth_corrected')
+        print(f"  {r['scorer']:<34} {r['spearman_truth']:>10.3f} {(f'{c:>6.2f}' if c is not None else f'{chr(45):>6}')} "
+              f"{r['spearman_q']:>7.3f} {r['truth_rank']:>6.3f} "
               f"{r['truth_regret']:>7.3f} {r['delta_value_vs_q']:>8.3f} {r['dead_within_H']:>6.3f} {r['dead_within_L']:>6.3f}")
 
 
 def bundle_header(rep):
     return (f"\n### {rep['task']} seed {rep['seed']} ({rep['states']} states x K={rep['candidates']} x R={rep['repeats']}, "
-            f"H={rep['horizon']}, L={rep['truth_horizon']}; truth rho(rep) {rep['truth_split_half_spearman']:.3f}, "
+            f"H={rep['horizon']}, L={rep['truth_horizon']}, crn={rep.get('crn', False)}; "
+            f"truth split-half {rep['truth_split_half_spearman']:.3f} -> reliability {rep.get('truth_reliability', float('nan')):.3f}, "
             f"truth sd {rep['truth_candidate_sd']:.2f} vs Q sd {rep['q_candidate_sd']:.2f}; "
             f"dead@H {rep['mean_dead_within_H']:.3f} dead@L {rep['mean_dead_within_L']:.3f}; "
+            f"clipped-vel states {rep.get('clipped_velocity_fraction', float('nan')):.2f}; "
             f"recon err {rep['reconstruction_obs_error_max']:.1e}, replay s' err mean {rep['replay_next_obs_error_mean']:.1e} "
             f"max {rep['replay_next_obs_error_max']:.1e}, replay r err {rep['replay_reward_error_mean']:.1e}; {rep['seconds']:.0f}s)")
 
@@ -302,9 +346,10 @@ def main():
     parser.add_argument('--output', required=True)
     parser.add_argument('--device', default='cpu')
     parser.add_argument('--seed', type=int, default=0)
-    parser.add_argument('--states', type=int, default=64, help='held-out data states per bundle')
+    parser.add_argument('--states', type=int, default=32, help='held-out data states per bundle')
     parser.add_argument('--candidates', type=int, default=20)
-    parser.add_argument('--repeats', type=int, default=4, help='real-env continuation repeats per candidate')
+    parser.add_argument('--repeats', type=int, default=32, help='real-env continuation repeats per candidate')
+    parser.add_argument('--no-crn', action='store_true', help='independent continuation noise per candidate (default: common random numbers)')
     parser.add_argument('--horizon', type=int, default=5)
     parser.add_argument('--truth-horizon', type=int, default=300, help='real-env rollout length for the reference value')
     parser.add_argument('--recipes', nargs='*', default=['crn', 'ens_mean+comp_tail+crn'], choices=list(RECIPES))
@@ -361,10 +406,11 @@ def main():
                 print_table(rep['rows'], bundle_header(rep))
         names = [r['scorer'] for r in reps[0]['rows']]
         keys = [k for k in reps[0]['rows'][0] if k != 'scorer']
-        merged = [dict(scorer=name, **{k: float(np.mean([rp['rows'][i][k] for rp in reps])) for k in keys})
+        mean_or_none = lambda vals: float(np.mean(vals)) if all(v is not None for v in vals) else None
+        merged = [dict(scorer=name, **{k: mean_or_none([rp['rows'][i].get(k) for rp in reps]) for k in keys})
                   for i, name in enumerate(names)]
-        print_table(merged, f"\n=== {task}: mean over {len(reps)} seeds (truth rho(rep) "
-                            f"{np.mean([rp['truth_split_half_spearman'] for rp in reps]):.3f}) ===")
+        print_table(merged, f"\n=== {task}: mean over {len(reps)} seeds (truth reliability "
+                            f"{np.mean([rp.get('truth_reliability', float('nan')) for rp in reps]):.3f}) ===")
 
 
 if __name__ == '__main__':
