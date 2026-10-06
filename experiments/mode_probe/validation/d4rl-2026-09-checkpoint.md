@@ -129,7 +129,31 @@ H=5 相对 H=0：三个 medium-expert 全部受益（hc-me +35～41，hopper-me 
 
 5 个 seed 之间 ρ(rep) 相差 ≤0.05。所有配方 0 个状态因非有限值被丢弃。
 
-## 3. 当前判断（综合 2.2–2.8）
+### 2.9 去噪评分器进真实环境（(g)，`evaluate_denoised`，三个 replay 任务 x 3 seeds x 20 episodes，mixture_action）
+
+分数 = 标准化得分；diff = 与**同 seed 原 H=0** 配对差，[ ] 为 bootstrap 95% CI；"原同 H" = 原评分器
+（采样转移 + 采样末端，P=4）同 H 的分数；bc_sample 来自 BC 对照。
+
+| 配方 | P | 任务 | H=1 分数 (diff) | H=5 分数 (diff) | 原同 H（H=1 / H=5） | bc_sample |
+|---|---|---|---|---|---|---|
+| crn | 4 | hopper-mr | 79.0 (−12.1 [−20.5, −0.4]) | 39.9 (−51.2 [−63.1, −34.6]) | 81.1 / 39.3 | 17.3 |
+| crn | 16 | hopper-mr | 80.8 (−10.3 [−21.1, −2.9]) | 39.0 (−52.1 [−61.2, −44.3]) | 81.1 / 39.3 | 17.3 |
+| ens_mean+comp_tail+crn | 4 | hopper-mr | 73.0 (−18.1 [−20.6, −16.8]) | 33.8 (−57.3 [−67.0, −41.3]) | 81.1 / 39.3 | 17.3 |
+| ens_mean+comp_tail+crn | 16 | hopper-mr | 73.0 (−18.1) | 33.8 (−57.3 [−63.2, −49.5]) | 81.1 / 39.3 | 17.3 |
+| crn | 4 | walker-mr | 82.7 (−5.3 [−8.7, −1.1]) | **80.5 (−7.5 [−10.9, −2.6])** | 80.8 / 63.3 | 20.0 |
+| crn | 16 | walker-mr | 83.5 (−4.5 [−9.6, 1.1]) | **84.4 (−3.6 [−9.4, 2.1])** | 80.8 / 63.3 | 20.0 |
+| ens_mean+comp_tail+crn | 4 | walker-mr | 82.4 (−5.6 [−7.0, −3.1]) | 81.5 (−6.5 [−14.6, 3.9]) | 80.8 / 63.3 | 20.0 |
+| ens_mean+comp_tail+crn | 16 | walker-mr | 82.4 (−5.6) | 80.8 (−7.2 [−18.2, 4.6]) | 80.8 / 63.3 | 20.0 |
+| crn | 4 | hc-mr | 43.7 (−2.1 [−4.3, −1.0]) | 21.2 (−24.7 [−28.6, −20.7]) | 43.8 / 20.0 | 22.2 |
+| crn | 16 | hc-mr | 45.1 (−0.8 [−1.2, −0.6]) | 21.2 (−24.7 [−31.5, −21.0]) | 43.8 / 20.0 | 22.2 |
+| ens_mean+comp_tail+crn | 4 | hc-mr | 44.3 (−1.5 [−2.4, −0.0]) | **9.2 (−36.6 [−38.5, −33.5])** | 43.8 / 20.0 | 22.2 |
+| ens_mean+comp_tail+crn | 16 | hc-mr | 44.3 (−1.5) | **7.6 (−38.2 [−39.5, −36.9])** | 43.8 / 20.0 | 22.2 |
+
+原 H=0：hopper-mr 91.1、walker-mr 88.0、hc-mr 45.8（3 seeds）。`ens_mean+comp_tail+crn` 在 H=1 下评分完全
+确定（无续期动作），P=4 与 P=16 逐位相同（hopper seed 0 两次都是 2389.810）——这同时验证了 monkeypatch 与
+cohort 隔离按预期工作。
+
+## 3. 当前判断（综合 2.2–2.9）
 
 - **(e)：噪声全在状态轨迹里，不在末端动作采样里。** `tail32` 与 `tail_component_mean` 对 ρ(rep) 完全
   无影响；去掉转移采样（member_mean / ensemble_mean）和候选间公共随机数（CRN）才有效。CRN 是单个最大
@@ -141,9 +165,23 @@ H=5 相对 H=0：三个 medium-expert 全部受益（hc-me +35～41，hopper-me 
   已把分数拉回到 H=0 附近；hopper-mr 一致性 0.53、ρ(rep) 0.57 却仍差 49 分。所以：walker-mr 上 H 步
   评分的系统部分在真实环境里是好的（与 Q 不同但同样好），hopper-mr 上是坏的。Q 不是真值；判断谁对
   只能靠真实环境（(f)）或直接把去噪评分器放进 evaluate 跑（(g)）。
-- **预测**：把 `crn`（零成本）或 `ens_mean+comp_tail+crn` 放进 planner，P=4 下 walker-mr 的 H=5
-  应回到 H=0 ±5 以内；hopper-mr 应仍停在 35–45，与 H=0（≈90）的差距基本不变；hc-mr 小幅改善。
-  这是 (g) 要验证的。
+- **预测（(g) 已核对，2026-10-06）**：把 `crn`（零成本）或 `ens_mean+comp_tail+crn` 放进 planner，P=4 下
+  walker-mr 的 H=5 应回到 H=0 ±5 以内；hopper-mr 应仍停在 35–45，与 H=0（≈90）的差距基本不变；hc-mr 小幅改善。
+  结果：walker-mr **成立**（crn P=4 −24.7 → −7.5，P=16 → −3.6，CI 含 0）；hopper-mr **成立**（39.9 / 39.0，
+  差距 −51 不动）；hc-mr **不成立**——crn 不变（21.2 vs 20.0），完全去噪配方反而掉到 7.6–9.2，低于 bc_sample。
+- **(g) 的三条新结论：**
+  1. **walker-mr 的 H=5 损失确认是方差**：CRN 零成本收回 2/3，P=16 收回全部。CRN 应成为 planner 默认。
+  2. **hopper-mr、hc-mr 的损失是系统性的，而且去噪会放大它。** `ens_mean+comp_tail+crn` 在 (e) 里 ρ(rep) 最高
+     （P=4 0.6–0.84），放进真实环境却是三个任务里最差的（hopper 33.8、hc 7.6）。解释：噪声大时 argmax 近似
+     在前几名里随机挑，行为接近"从 π_b 的好候选里采样"（hc H=5 crn ≈ bc_sample，21 vs 22）；噪声去掉后每步
+     都稳定选中模型**系统性偏爱**的候选，模型的系统误差被 episode 复合放大——这是 optimizer's curse 的实证版，
+     也说明"分数噪声"之前在无意中充当了保守正则。推论：**在这些任务上，H≥1 模型评分的系统部分比噪声更有害**。
+  3. **一步模型回传就有可量化的纯偏差。** `ens_mean+comp_tail+crn` 在 H=1 下分数完全确定（无任何采样），
+     hopper-mr 仍 −18.1 [−20.6, −16.8]；crn H=1 −10..−12 且不随 P 变。即 r̂(s,a) + γ Σ_k α_k Q(ŝ', tanh μ_k)
+     与 Q(s,a) 的排序分歧在 **1 步**内就值 10–18 分；H=5 时 hopper −57、hc −38、walker −7，偏差随步数复合，
+     walker 的模型是三者里唯一能撑 5 步的。三种可能来源：(i) r̂ 误差，(ii) ŝ' 误差（ensemble 均值 vs 真实 s'），
+     (iii) critic 自身不满足 Bellman 一致性（Q(s,a) ≠ r + γ E Q(s',a') 即便 s' 为真）。(iii) 不需要模拟器，
+     直接在数据转移上算 critic 的 Bellman 残差就能查；(i)(ii) 需要 (f) 的真实 env 置态。
 - hopper-mr H=0 ≈ 90 与 one-step RL（Brandfonbrener et al. 2021：hopper-mr 97.5）一致——FQE-of-behavior
   + 候选 argmax 本来就是 one-step 方法，replay 数据上一步最强、多步反而变差是该文献已知的现象。
   我们的 H≥1 退化是这一现象的模型版，不是 mode 问题。
@@ -226,6 +264,12 @@ H=5 相对 H=0：三个 medium-expert 全部受益（hc-me +35～41，hopper-me 
    D4RL locomotion 只求不差。
 8. 已有验证实验中 H≥1 行在当前噪声水平下分不开"决策规则"与"提议分布"两种效应，结论降级为
    暂缓；H=0 行保留。评分降噪后重跑才能定论。
+9. **(g) 之后：降噪是必要条件，不是充分条件。** 去噪在 walker-mr 上收回损失，在 hopper-mr / hc-mr 上
+   放大损失。任何"模型 rollout 评分候选"的组件在进入草案前，必须先在目标任务上通过 (f) 式的真实环境
+   排序审计（模型排序 vs Q 排序 vs 真值排序）；通不过的任务上，模型只能用于数据增强（MOPO 路线），
+   不能用于决策时评分。D4RL replay 三任务里目前只有 walker-mr 通过。
+10. 评分噪声曾无意中充当保守正则。草案里 H≥1 的保守性不能再指望噪声，需要显式的机制（末端 V 的
+    expectile 保守、候选分数的不确定性折扣、或退回 H=0）。
 
 ## 8. 待办与下一步
 
@@ -248,14 +292,18 @@ H=5 相对 H=0：三个 medium-expert 全部受益（hc-me +35～41，hopper-me 
   读法：hc-mr 上 5 步模型评估完全没有净增益，H=5 ≈ 从 MDN 随机采样；hopper-me 几乎没有（但 H=0 崩溃
   为 4 分，所以"H=5 比 H=0 好 46"全是 critic 崩溃的功劳，不是模型的）。bc_mean 在 hopper-mr 上只有
   7.1（确定性均值动作在多分量状态落到两簇之间，立刻摔倒），是"模式平均决策有害"的最直接证据。
-- [x] **(g) 去噪评分器进 evaluate**——已写 `gates/evaluate_denoised.py`（monkeypatch `planner.score_candidates` +
-  cohort id 附加配方；toy 上验证 H=0 与原评估逐位一致）。**待跑**：
-  `crn` 与 `ens_mean+comp_tail+crn` 两种，P=4 与 16，`mixture_action` H∈{0,1,5}，三个 replay 任务 x 3 seeds，
-  20 episodes，与原 H=0 配对。验证第 3 节的预测（walker-mr 回到 H=0 附近、hopper-mr 不动）。
+- [x] **(g) 去噪评分器进 evaluate**——已跑完（2.9）：walker-mr 收回（方差），hopper-mr 不动、hc-mr 去噪后更差
+  （系统性偏差，且噪声曾是保守正则）；一步确定性回传在 hopper-mr 上就有 −18 的纯偏差。
+- [ ] **(f0) critic Bellman 残差**（不需要模拟器，先做）：在留出数据转移 (s,a,r,s') 上算
+  δ = Q(s,a) − r − γ·E_{a'~π_b}Q(s',a')，报告 sd(δ) 与同状态候选间 Q 展幅（1–3.9）之比，以及按 a 的候选排序
+  Q(s,a_k) vs r̂ + γE Q(ŝ'_k,a') 在**真实 s'（仅数据动作可得）**上的一致性。若 sd(δ) 与候选 Q 展幅同量级，
+  (g) 的 H=1 偏差主体就是 critic 自身不一致，与模型无关。
 - [ ] **(f) 真实环境候选排序审计**（需要 MuJoCo，放在 gates 里新文件）：在数据状态上把 20 个候选各自
   在真实 env 里按 π_b 续期滚 H 步 + 之后再滚足够长（或直接滚到 episode 结束）得到"真值排序"，与
   Q 排序、H=5 模型排序（去噪版）分别算 Spearman。这是唯一能回答"hopper-mr 上到底 Q 对还是模型对"
   的实验；hopper/walker 的 obs 缺 x 坐标，set_state 时 qpos[0] 置 0 即可（奖励只用 x 速度）。
+  (g) 之后加三个分解臂：H=1 用真实 s'、真实 r 替换 ŝ'、r̂（逐项归因 (i)(ii)）；H=5 真实 env 转移 + FQE 末端
+  （模型误差为零时 H 步评分是否仍输给 Q，即末端项是否是罪魁）。
 - [ ] 从 `episodes.jsonl` 比较 hopper-mr H=0 与 H=5 的 episode 长度：H=5 策略在真实环境里是否真的
   在摔（模型没预测到的摔），还是活着但跑得慢。
 - [ ] `--no-tail` 对照（H=5 只用 5 步奖励）作为 (d) 的行为学验证：若 hopper-mr 上 no-tail 不再比 H=0
@@ -265,6 +313,7 @@ H=5 相对 H=0：三个 medium-expert 全部受益（hc-me +35～41，hopper-me 
 - [ ] 后续 evaluate 记录每步活跃分量数，使"有争议状态"分层分析成为可能（需改 evaluate，待 (c) 之后）。
 - [ ] 岔路口 toy 环境按四条决策相关性条件重新设计并验证各条成立。
 
-**exact next step**：跑 (g)（`gates/README.md` 的 evaluate_denoised 命令）。walker-mr 收回 → 降噪配方成为默认；
-hopper-mr 不动 → 做 (f) 判断 Q 与模型谁对。
+**exact next step**：(g) 已跑完，走 hopper-mr 不动的分支：先做 (f0)（数据上的 critic Bellman 残差，不需要
+MuJoCo），再做 (f)（真实 env 置态排序审计 + H=1 逐项归因）。CRN 作为 planner 默认进草案；
+`ens_mean` 类完全确定性配方在未通过 (f) 之前不用。
 RQ1 的"提交式 rollout"在 D4RL 上已无机制依据；验证实验 H≥1 行需在评分降噪后重跑才有解释力。
