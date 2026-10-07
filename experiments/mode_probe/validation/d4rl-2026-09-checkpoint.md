@@ -458,6 +458,5 @@ walker Q 0.23、model 0.16–0.21、real_H1 0.28；hc 全部不可估。
 - [ ] 岔路口 toy 环境按四条决策相关性条件重新设计并验证各条成立。
 
 **exact next step**（2026-10-07 更新）：按第 0 节重定方向；(h) 与 (f) 重跑封存。下一步是阶段 0 精读与阶段 1 环境设计稿。
-hopper-mr seed 0 上试跑看参照可靠性。两者任一给出"真实动力学 + FQE 末端仍输 Q"，就把"末端 critic 平滑性"
-定为草案的首要修改点，模型评分退居其次。CRN 作为 planner 默认进草案；`ens_mean` 类完全确定性配方不用。
-RQ1 的"提交式 rollout"在 D4RL 上已无机制依据；验证实验 H≥1 行需在评分降噪后重跑才有解释力。
+决策时 planner 线的遗产：CRN 默认开；`ens_mean` 类完全确定性配方不用；"critic Bellman 残差 / 候选 Q 展幅"作为
+末端价值函数验收指标；RQ1 的"提交式 rollout"在 D4RL locomotion 上没有机制依据。
