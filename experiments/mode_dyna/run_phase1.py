@@ -1,0 +1,191 @@
+"""Phase 1 runner: arm x learner x seed on the fork-corridor dataset (true dynamics, true labels).
+
+Arms (phase1-design.md section 5):
+  A        no augmentation
+  bc10 / bc50   %BC on the top 10% / 50% of episodes by return (difficulty control)
+  lom      oracle-LOM: imitate, at each state, the data actions of the style with higher oracle Q^{P_k}(s)
+  B        learner's actor rolls in the true env (perfect-model MOPO; refreshing buffer)   -- ceiling
+  C / D / E     mixture per step / committed / oracle-selected committed (fixed buffer)
+  M1-b<beta> / M1-fork   hyper-Q mode-level on-policy rollouts with stickiness beta (refreshing buffer);
+                         M1-fork = beta 1 but re-drawing only in fork regions
+
+Every run writes <output>/<arm>/<learner>/seed_<k>.json with the evaluation curve, the final score
+(mean of the last three evaluations) and synthetic-data diagnostics. Existing files are skipped.
+
+Usage:
+    CUDA_VISIBLE_DEVICES=0 python -m experiments.mode_dyna.run_phase1 \
+        --data $MBORL_DATA_ROOT/mode-dyna/fork_k3/data.npz --output $MBORL_DATA_ROOT/mode-dyna/phase1 \
+        --arms A bc50 lom C D E B M1-b0 M1-b0.5 M1-b1 M1-fork --learners td3bc iql --seeds 0 1 2 3 4 --device cuda
+"""
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+import time
+
+import numpy as np
+import torch
+
+from .behaviors import make_choice, policy_from_choice
+from .fork_env import ForkEnv
+from .hyper import HyperQ, generate_hyper, hierarchical_policy
+from .learners import Buffer, Normalizer, make_learner, real_transitions, top_fraction_mask, torch_policy
+from .rollouts import ModeFrequencyTable, diagnostics, generate, oracle_mode_choice
+
+FIXED_ARMS = ('C', 'D', 'E')
+M1_PREFIX = 'M1-'
+
+
+def load_dataset(path):
+    with np.load(path, allow_pickle=False) as f:
+        data = {k: f[k] for k in f.files if k != 'metadata'}
+        meta = json.loads(str(f['metadata']))
+    return data, meta
+
+
+def env_from_meta(meta):
+    e = meta['env']
+    return ForkEnv(k=e['k'], mud=e['mud'], vy_max=e['vy_max'], c_wall=e['c_wall'], r_goal=e['r_goal'], t_max=e['t_max'])
+
+
+def oracle_lom_mask(env, data, noise, cache, rng, chunk=20000):
+    """Transitions whose recorded mode equals the style with the higher oracle Q^{P_k}(s)."""
+    if cache.exists():
+        choice = np.load(cache)
+    else:
+        obs = data['observations']
+        choice = np.concatenate([oracle_mode_choice(env, obs[i:i + chunk].astype(np.float32), noise, rng)
+                                 for i in range(0, len(obs), chunk)])
+        np.save(cache, choice)
+    return data['mode_labels'] == choice
+
+
+def evaluate(env, policy, rng, episodes, meta):
+    out = env.rollout(env.reset(episodes, rng), policy, rng)
+    ref = meta['reference_returns']
+    score = 100. * (out['ret'].mean() - ref['data_mean']) / (ref['optimal_route'] - ref['data_mean'])
+    return dict(ret=float(out['ret'].mean()), normalized=float(score), reach=float(1 - out['alive'].mean()),
+                collisions=float(out['collisions'].mean()), length=float(out['length'].mean()))
+
+
+def parse_m1(arm):
+    if arm == 'M1-fork':
+        return dict(beta=1., switch_rule='fork')
+    return dict(beta=float(arm[len(M1_PREFIX) + 1:]), switch_rule='any')
+
+
+def run_one(arm, learner_name, seed, env, data, meta, args, device, lom_mask):
+    rng = np.random.default_rng(seed)
+    g = torch.Generator(device=device).manual_seed(seed)
+    torch.manual_seed(seed)
+    noise = meta['noise']
+    # Real data (possibly filtered for the model-free controls).
+    if arm.startswith('bc'):
+        mask, learner_name = top_fraction_mask(data, int(arm[2:]) / 100.), 'bc'
+    elif arm == 'lom':
+        mask, learner_name = lom_mask, 'bc'
+    else:
+        mask = None
+    real = real_transitions(data, mask)
+    uses_synthetic = arm not in ('A',) and not arm.startswith('bc') and arm != 'lom'
+    syn_size = int(args.synthetic_ratio * len(data['observations']))
+    buffer = Buffer(real, device, synthetic_capacity=syn_size if uses_synthetic else 0)
+    learner = make_learner(learner_name, data, device)
+    table = ModeFrequencyTable(env, data)
+    data_positions = data['observations'][rng.choice(len(data['observations']), 20000, replace=False), :2]
+    h = args.horizon
+    n_starts = max(1, syn_size // h)
+    diag = None
+    hyper = None
+    if arm in FIXED_ARMS:
+        batch = generate(arm, env, data, n_starts, h, rng, noise=noise, table=table)
+        buffer.add_synthetic(batch)
+        diag = diagnostics(env, batch, data_positions)
+    elif arm.startswith(M1_PREFIX):
+        hyper = HyperQ(Normalizer(data['observations'].mean(0), data['observations'].std(0)).to(device),
+                       data['observations'].shape[1], 2, device)
+        m1 = parse_m1(arm)
+
+    def refresh(chunk_starts):
+        nonlocal diag
+        if arm == 'B':
+            batch = generate('B', env, data, chunk_starts, h, rng, noise=noise,
+                             actor_policy=torch_policy(learner, device, noise=args.actor_noise, rng_torch=g))
+        else:
+            batch = generate_hyper(env, data, hyper, chunk_starts, h, rng, noise=noise, **m1)
+        buffer.add_synthetic(batch)
+        diag = diagnostics(env, batch, data_positions)
+
+    if arm == 'B' or arm.startswith(M1_PREFIX):
+        refresh(n_starts)                       # initial fill from the untrained policy
+    curve = []
+    started = time.perf_counter()
+    frac = args.synthetic_fraction if uses_synthetic else 0.
+    for step in range(1, args.steps + 1):
+        b = buffer.sample(args.batch_size, frac, g)
+        info = learner.update(b, g)
+        if hyper is not None:
+            info.update(hyper.update(b))
+        if (arm == 'B' or hyper is not None) and step % args.refresh == 0:
+            refresh(max(1, n_starts // 10))
+        if step % args.eval_every == 0 or step == args.steps:
+            row = dict(step=step, seconds=time.perf_counter() - started, **{k: v for k, v in info.items() if v == v},
+                       **evaluate(env, torch_policy(learner, device), rng, args.eval_episodes, meta))
+            if hyper is not None:
+                hier = evaluate(env, hierarchical_policy(env, hyper, **m1), rng, args.eval_episodes, meta)
+                row.update({f'hier_{k}': v for k, v in hier.items()})
+            curve.append(row)
+            print(f'  {arm:8s} {learner_name:6s} seed {seed} step {step:7d}: score {row["normalized"]:6.1f} '
+                  f'(ret {row["ret"]:6.1f}, reach {row["reach"]:.2f})' + (f'  hier {row["hier_normalized"]:6.1f}' if hyper else ''), flush=True)
+    last = curve[-3:]
+    final = {k: float(np.mean([r[k] for r in last])) for k in ('normalized', 'ret', 'reach', 'collisions')}
+    if hyper is not None:
+        final.update({f'hier_{k}': float(np.mean([r[f'hier_{k}'] for r in last])) for k in ('normalized', 'ret')})
+    return dict(arm=arm, learner=learner_name, seed=seed, horizon=h, steps=args.steps, synthetic_fraction=frac,
+                synthetic_size=syn_size if uses_synthetic else 0, real_size=int(len(real['s'])),
+                final=final, curve=curve, synthetic_diagnostics=diag)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('--data', required=True)
+    parser.add_argument('--output', required=True)
+    parser.add_argument('--arms', nargs='+', default=['A', 'bc50', 'lom', 'C', 'D', 'E', 'B', 'M1-b0', 'M1-b0.5', 'M1-b1', 'M1-fork'])
+    parser.add_argument('--learners', nargs='+', default=['td3bc', 'iql'])
+    parser.add_argument('--seeds', nargs='+', type=int, default=[0, 1, 2, 3, 4])
+    parser.add_argument('--horizon', type=int, default=20)
+    parser.add_argument('--steps', type=int, default=150000)
+    parser.add_argument('--eval-every', type=int, default=10000)
+    parser.add_argument('--eval-episodes', type=int, default=500)
+    parser.add_argument('--batch-size', type=int, default=256)
+    parser.add_argument('--synthetic-fraction', type=float, default=.5, help='share of each batch drawn from synthetic data')
+    parser.add_argument('--synthetic-ratio', type=float, default=1., help='synthetic buffer size as a multiple of the real data')
+    parser.add_argument('--refresh', type=int, default=2000, help='gradient steps between synthetic refreshes (B, M1)')
+    parser.add_argument('--actor-noise', type=float, default=.1)
+    parser.add_argument('--device', default='cpu')
+    args = parser.parse_args()
+
+    data, meta = load_dataset(args.data)
+    env = env_from_meta(meta)
+    device = torch.device(args.device)
+    out = Path(args.output)
+    out.mkdir(parents=True, exist_ok=True)
+    lom_mask = oracle_lom_mask(env, data, meta['noise'], out / 'oracle_lom_choice.npy', np.random.default_rng(12345)) \
+        if 'lom' in args.arms else None
+    for arm in args.arms:
+        learners = ['bc'] if arm.startswith('bc') or arm == 'lom' else args.learners
+        for learner_name in learners:
+            for seed in args.seeds:
+                path = out / arm / learner_name / f'seed_{seed}.json'
+                if path.exists():
+                    print(f'skip {path}', flush=True)
+                    continue
+                print(f'== {arm} / {learner_name} / seed {seed}', flush=True)
+                result = run_one(arm, learner_name, seed, env, data, meta, args, device, lom_mask)
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(json.dumps(result, indent=1))
+
+
+if __name__ == '__main__':
+    main()
