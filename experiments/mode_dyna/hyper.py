@@ -58,7 +58,7 @@ class HyperQ:
         return self.q_min(torch.as_tensor(s_np, device=self.device)).argmax(-1).cpu().numpy()
 
 
-def sticky_mode_policy(env, hyper, beta, switch_rule, epsilon, noise):
+def sticky_mode_policy(env, hyper, beta, switch_rule, epsilon, noise, random_modes=False):
     """Returns act_fn(states, t, rng) -> (actions, modes) for _collect / evaluation.
 
     The mode memory is held in a closure and re-initialised on t == 0, so one act_fn serves one batch.
@@ -66,6 +66,8 @@ def sticky_mode_policy(env, hyper, beta, switch_rule, epsilon, noise):
     state = {}
 
     def choose(s, rng):
+        if random_modes:
+            return rng.integers(0, 2, len(s))
         g = hyper.greedy(s)
         if epsilon > 0:
             flip = rng.uniform(size=len(s)) < epsilon
@@ -86,10 +88,10 @@ def sticky_mode_policy(env, hyper, beta, switch_rule, epsilon, noise):
     return act
 
 
-def generate_hyper(env, data, hyper, n_starts, h, rng, *, beta, switch_rule, epsilon=.1, noise=.3):
+def generate_hyper(env, data, hyper, n_starts, h, rng, *, beta, switch_rule, epsilon=.1, noise=.3, random_modes=False):
     idx = rng.choice(len(data['observations']), n_starts, replace=False)
     s0 = data['observations'][idx].astype(np.float32)
-    return _collect(env, s0, sticky_mode_policy(env, hyper, beta, switch_rule, epsilon, noise), h, rng)
+    return _collect(env, s0, sticky_mode_policy(env, hyper, beta, switch_rule, epsilon, noise, random_modes), h, rng)
 
 
 def hierarchical_policy(env, hyper, beta, switch_rule):
