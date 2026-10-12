@@ -43,6 +43,19 @@ python -m experiments.mode_dyna.summarize --output $MBORL_DATA_ROOT/mode-dyna/ph
     | tee $MBORL_DATA_ROOT/mode-dyna/phase1/summary.txt
 ```
 
+第一轮结果（2026-10-12）之后新增的对照（去混淆用）：
+
+```bash
+# (i) 模式级 on-policy 的收益里，多少来自"结构化探索"、多少来自"按 Q 选择"：M1r-* 用均匀随机选模式，没有 hyper-Q
+# (ii) 粘性比较不受 ε-探索持续性干扰：--m1-epsilon 0（贪心粘性）
+for s in 0 1 2 3 4; do
+  CUDA_VISIBLE_DEVICES=0 nohup python -m experiments.mode_dyna.run_phase1 \
+      --data $MBORL_DATA_ROOT/mode-dyna/fork_k3/data.npz --output $MBORL_DATA_ROOT/mode-dyna/phase1-controls \
+      --arms M1r-b0 M1r-b1 M1r-fork M1-b0 M1-b0.5 M1-b1 M1-fork --m1-epsilon 0 \
+      --seeds $s --device cuda > $MBORL_DATA_ROOT/mode-dyna/phase1-controls/log_seed$s.txt 2>&1 &
+done
+```
+
 默认：`--arms A bc50 lom C D E B M1-b0 M1-b0.5 M1-b1 M1-fork --learners td3bc iql --steps 150000 --horizon 20
 --synthetic-fraction 0.5 --synthetic-ratio 1 --refresh 2000 --eval-every 10000 --eval-episodes 500`。
 每个运行 CPU 上约 9 分钟（GPU 更快）；全网格 ≈ 115 个运行。

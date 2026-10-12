@@ -8,6 +8,8 @@ Arms (phase1-design.md section 5):
   C / D / E     mixture per step / committed / oracle-selected committed (fixed buffer)
   M1-b<beta> / M1-fork   hyper-Q mode-level on-policy rollouts with stickiness beta (refreshing buffer);
                          M1-fork = beta 1 but re-drawing only in fork regions
+  M1r-b<beta> / M1r-fork mode drawn UNIFORMLY at random (no hyper-Q): structured exploration without selection
+  --m1-epsilon           exploration rate of the hyper-Q rollout policy (0 = greedy sticky; isolates stickiness)
 
 Every run writes <output>/<arm>/<learner>/seed_<k>.json with the evaluation curve, the final score
 (mean of the last three evaluations) and synthetic-data diagnostics. Existing files are skipped.
@@ -70,9 +72,15 @@ def evaluate(env, policy, rng, episodes, meta):
 
 
 def parse_m1(arm):
-    if arm == 'M1-fork':
-        return dict(beta=1., switch_rule='fork')
-    return dict(beta=float(arm[len(M1_PREFIX) + 1:]), switch_rule='any')
+    random_modes = arm.startswith('M1r-')
+    rest = arm.split('-', 1)[1]
+    if rest == 'fork':
+        return dict(beta=1., switch_rule='fork', random_modes=random_modes)
+    return dict(beta=float(rest[1:]), switch_rule='any', random_modes=random_modes)
+
+
+def is_m1(arm):
+    return arm.startswith('M1-') or arm.startswith('M1r-')
 
 
 def run_one(arm, learner_name, seed, env, data, meta, args, device, lom_mask):
@@ -102,7 +110,7 @@ def run_one(arm, learner_name, seed, env, data, meta, args, device, lom_mask):
         batch = generate(arm, env, data, n_starts, h, rng, noise=noise, table=table)
         buffer.add_synthetic(batch)
         diag = diagnostics(env, batch, data_positions)
-    elif arm.startswith(M1_PREFIX):
+    elif is_m1(arm):
         hyper = HyperQ(Normalizer(data['observations'].mean(0), data['observations'].std(0)).to(device),
                        data['observations'].shape[1], 2, device)
         m1 = parse_m1(arm)
@@ -113,11 +121,11 @@ def run_one(arm, learner_name, seed, env, data, meta, args, device, lom_mask):
             batch = generate('B', env, data, chunk_starts, h, rng, noise=noise,
                              actor_policy=torch_policy(learner, device, noise=args.actor_noise, rng_torch=g))
         else:
-            batch = generate_hyper(env, data, hyper, chunk_starts, h, rng, noise=noise, **m1)
+            batch = generate_hyper(env, data, hyper, chunk_starts, h, rng, noise=noise, epsilon=args.m1_epsilon, **m1)
         buffer.add_synthetic(batch)
         diag = diagnostics(env, batch, data_positions)
 
-    if arm == 'B' or arm.startswith(M1_PREFIX):
+    if arm == 'B' or is_m1(arm):
         refresh(n_starts)                       # initial fill from the untrained policy
     curve = []
     started = time.perf_counter()
@@ -132,17 +140,17 @@ def run_one(arm, learner_name, seed, env, data, meta, args, device, lom_mask):
         if step % args.eval_every == 0 or step == args.steps:
             row = dict(step=step, seconds=time.perf_counter() - started, **{k: v for k, v in info.items() if v == v},
                        **evaluate(env, torch_policy(learner, device), rng, args.eval_episodes, meta))
-            if hyper is not None:
-                hier = evaluate(env, hierarchical_policy(env, hyper, **m1), rng, args.eval_episodes, meta)
+            if hyper is not None and not m1['random_modes']:
+                hier = evaluate(env, hierarchical_policy(env, hyper, m1['beta'], m1['switch_rule']), rng, args.eval_episodes, meta)
                 row.update({f'hier_{k}': v for k, v in hier.items()})
             curve.append(row)
             print(f'  {arm:8s} {learner_name:6s} seed {seed} step {step:7d}: score {row["normalized"]:6.1f} '
-                  f'(ret {row["ret"]:6.1f}, reach {row["reach"]:.2f})' + (f'  hier {row["hier_normalized"]:6.1f}' if hyper else ''), flush=True)
+                  f'(ret {row["ret"]:6.1f}, reach {row["reach"]:.2f})' + (f'  hier {row["hier_normalized"]:6.1f}' if 'hier_normalized' in row else ''), flush=True)
     last = curve[-3:]
     final = {k: float(np.mean([r[k] for r in last])) for k in ('normalized', 'ret', 'reach', 'collisions')}
-    if hyper is not None:
+    if hyper is not None and 'hier_normalized' in last[-1]:
         final.update({f'hier_{k}': float(np.mean([r[f'hier_{k}'] for r in last])) for k in ('normalized', 'ret')})
-    return dict(arm=arm, learner=learner_name, seed=seed, horizon=h, steps=args.steps, synthetic_fraction=frac,
+    return dict(arm=arm, learner=learner_name, seed=seed, horizon=h, steps=args.steps, synthetic_fraction=frac, m1_epsilon=args.m1_epsilon,
                 synthetic_size=syn_size if uses_synthetic else 0, real_size=int(len(real['s'])),
                 final=final, curve=curve, synthetic_diagnostics=diag)
 
@@ -163,6 +171,7 @@ def main():
     parser.add_argument('--synthetic-ratio', type=float, default=1., help='synthetic buffer size as a multiple of the real data')
     parser.add_argument('--refresh', type=int, default=2000, help='gradient steps between synthetic refreshes (B, M1)')
     parser.add_argument('--actor-noise', type=float, default=.1)
+    parser.add_argument('--m1-epsilon', type=float, default=.1, help='epsilon of the hyper-Q rollout policy (M1 arms)')
     parser.add_argument('--device', default='cpu')
     args = parser.parse_args()
 
