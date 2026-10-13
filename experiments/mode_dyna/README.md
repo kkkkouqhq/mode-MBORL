@@ -77,3 +77,36 @@ done
 
 判读规则见 phase1-design.md 第 7 节：A″(bc50) 接近 100 → 环境太容易；D ≈ C → 一致性无用；E > D → 选择有效；
 M1 中间 β 最好 → U 形；最好的模式臂 vs B（天花板）、vs lom（model-free 模式方法）。
+
+## 阶段 2：学习的动力学（`--model`）
+
+```bash
+# 1. 训练集成模型（5 成员 x 200x3，20k 步，几分钟）；输出 model.pt 与 model.json（验证误差、开环误差）
+CUDA_VISIBLE_DEVICES=0 python -m experiments.mode_dyna.train_model \
+    --data $MBORL_DATA_ROOT/mode-dyna/fork_k3/data.npz --output $MBORL_DATA_ROOT/mode-dyna/fork_k3/model.pt --device cuda
+
+# 2. 无惩罚：五个合成臂都换成学习模型滚
+mkdir -p $MBORL_DATA_ROOT/mode-dyna/phase2
+for s in 0 1 2 3 4; do
+  CUDA_VISIBLE_DEVICES=0 nohup python -m experiments.mode_dyna.run_phase1 \
+      --data $MBORL_DATA_ROOT/mode-dyna/fork_k3/data.npz --output $MBORL_DATA_ROOT/mode-dyna/phase2 \
+      --model $MBORL_DATA_ROOT/mode-dyna/fork_k3/model.pt --arms C D E B M1-b1 \
+      --seeds $s --device cuda > $MBORL_DATA_ROOT/mode-dyna/phase2/log_none_seed$s.txt 2>&1 &
+done
+# 3. 惩罚：B（= 标准 MOPO）与 M1-b1 各加逐步 / rollout 级惩罚（目录名自动带 +step1 / +rollout1 后缀，可与上面同目录）
+for pen in step rollout; do for s in 0 1 2 3 4; do
+  CUDA_VISIBLE_DEVICES=0 nohup python -m experiments.mode_dyna.run_phase1 \
+      --data $MBORL_DATA_ROOT/mode-dyna/fork_k3/data.npz --output $MBORL_DATA_ROOT/mode-dyna/phase2 \
+      --model $MBORL_DATA_ROOT/mode-dyna/fork_k3/model.pt --arms B M1-b1 --penalty $pen --penalty-coef 1 \
+      --seeds $s --device cuda > $MBORL_DATA_ROOT/mode-dyna/phase2/log_${pen}_seed$s.txt 2>&1 &
+done; done
+# 并发 15 个进程偏多的话分两批。汇总：
+python -m experiments.mode_dyna.summarize --output $MBORL_DATA_ROOT/mode-dyna/phase2 | tee $MBORL_DATA_ROOT/mode-dyna/phase2/summary.txt
+```
+
+新增列（只在 `--model` 下有值）：`err@5 / err@20` 把合成动作序列在真实模拟器里从同一起点重放后的状态误差
+（归一化范数）；`trueColl` 真实模拟器在这些序列上会撞墙的比例（数据里没有撞墙样本，模型学不到墙，
+这是最主要的模型误差来源）；`rGap` 合成每步奖励 − 真实每步奖励（正 = 模型乐观，已扣除到达奖励）。
+
+判读：M1-b1 对 B 的差距 ≥ 阶段 1 的 20 分 → H1 成立；B 需要惩罚而 M1-b1 不需要 → RQ2′ 第一问成立；
+`+rollout1` 优于 `+step1` → 模式级悲观有依据。阶段 1 的 A / bc50 / lom 不用重跑，直接对照。
