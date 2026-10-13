@@ -48,6 +48,8 @@ python -m experiments.mode_dyna.summarize --output $MBORL_DATA_ROOT/mode-dyna/ph
 ```bash
 # (i) 模式级 on-policy 的收益里，多少来自"结构化探索"、多少来自"按 Q 选择"：M1r-* 用均匀随机选模式，没有 hyper-Q
 # (ii) 粘性比较不受 ε-探索持续性干扰：--m1-epsilon 0（贪心粘性）
+# 必须用单独的输出目录：M1-* 的臂名与第一轮相同，放进 phase1 会被当成已完成而跳过
+mkdir -p $MBORL_DATA_ROOT/mode-dyna/phase1-controls
 for s in 0 1 2 3 4; do
   CUDA_VISIBLE_DEVICES=0 nohup python -m experiments.mode_dyna.run_phase1 \
       --data $MBORL_DATA_ROOT/mode-dyna/fork_k3/data.npz --output $MBORL_DATA_ROOT/mode-dyna/phase1-controls \
