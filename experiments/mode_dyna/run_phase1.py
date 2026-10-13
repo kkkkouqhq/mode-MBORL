@@ -11,6 +11,11 @@ Arms (phase1-design.md section 5):
   M1r-b<beta> / M1r-fork mode drawn UNIFORMLY at random (no hyper-Q): structured exploration without selection
   --m1-epsilon           exploration rate of the hyper-Q rollout policy (0 = greedy sticky; isolates stickiness)
 
+Phase 2 (learned dynamics): pass --model <ensemble.pt> (from train_model.py); all synthetic arms then
+step the learned model instead of the true env, optionally with --penalty step|rollout --penalty-coef lam.
+The run directory becomes <arm>+<penalty><lam> and the diagnostics include an open-loop replay of the
+synthetic action sequences in the true env (model error that the learner actually saw).
+
 Every run writes <output>/<arm>/<learner>/seed_<k>.json with the evaluation curve, the final score
 (mean of the last three evaluations) and synthetic-data diagnostics. Existing files are skipped.
 
@@ -33,6 +38,7 @@ from .behaviors import make_choice, policy_from_choice
 from .fork_env import ForkEnv
 from .hyper import HyperQ, generate_hyper, hierarchical_policy
 from .learners import Buffer, Normalizer, make_learner, real_transitions, top_fraction_mask, torch_policy
+from .model import LearnedDynamics, load_ensemble
 from .rollouts import ModeFrequencyTable, diagnostics, generate, oracle_mode_choice
 
 FIXED_ARMS = ('C', 'D', 'E')
@@ -83,7 +89,7 @@ def is_m1(arm):
     return arm.startswith('M1-') or arm.startswith('M1r-')
 
 
-def run_one(arm, learner_name, seed, env, data, meta, args, device, lom_mask):
+def run_one(arm, learner_name, seed, env, data, meta, args, device, lom_mask, sim=None):
     rng = np.random.default_rng(seed)
     g = torch.Generator(device=device).manual_seed(seed)
     torch.manual_seed(seed)
@@ -106,10 +112,12 @@ def run_one(arm, learner_name, seed, env, data, meta, args, device, lom_mask):
     n_starts = max(1, syn_size // h)
     diag = None
     hyper = None
+    simkw = dict(sim=sim, penalty=args.penalty if sim is not None else 'none', lam=args.penalty_coef)
+    replay = sim is not None
     if arm in FIXED_ARMS:
-        batch = generate(arm, env, data, n_starts, h, rng, noise=noise, table=table)
+        batch = generate(arm, env, data, n_starts, h, rng, noise=noise, table=table, **simkw)
         buffer.add_synthetic(batch)
-        diag = diagnostics(env, batch, data_positions)
+        diag = diagnostics(env, batch, data_positions, replay=replay)
     elif is_m1(arm):
         hyper = HyperQ(Normalizer(data['observations'].mean(0), data['observations'].std(0)).to(device),
                        data['observations'].shape[1], 2, device)
@@ -119,11 +127,11 @@ def run_one(arm, learner_name, seed, env, data, meta, args, device, lom_mask):
         nonlocal diag
         if arm == 'B':
             batch = generate('B', env, data, chunk_starts, h, rng, noise=noise,
-                             actor_policy=torch_policy(learner, device, noise=args.actor_noise, rng_torch=g))
+                             actor_policy=torch_policy(learner, device, noise=args.actor_noise, rng_torch=g), **simkw)
         else:
-            batch = generate_hyper(env, data, hyper, chunk_starts, h, rng, noise=noise, epsilon=args.m1_epsilon, **m1)
+            batch = generate_hyper(env, data, hyper, chunk_starts, h, rng, noise=noise, epsilon=args.m1_epsilon, **m1, **simkw)
         buffer.add_synthetic(batch)
-        diag = diagnostics(env, batch, data_positions)
+        diag = diagnostics(env, batch, data_positions, replay=replay)
 
     if arm == 'B' or is_m1(arm):
         refresh(n_starts)                       # initial fill from the untrained policy
@@ -151,6 +159,7 @@ def run_one(arm, learner_name, seed, env, data, meta, args, device, lom_mask):
     if hyper is not None and 'hier_normalized' in last[-1]:
         final.update({f'hier_{k}': float(np.mean([r[f'hier_{k}'] for r in last])) for k in ('normalized', 'ret')})
     return dict(arm=arm, learner=learner_name, seed=seed, horizon=h, steps=args.steps, synthetic_fraction=frac, m1_epsilon=args.m1_epsilon,
+                model=args.model, penalty=simkw['penalty'], penalty_coef=args.penalty_coef if sim is not None else 0.,
                 synthetic_size=syn_size if uses_synthetic else 0, real_size=int(len(real['s'])),
                 final=final, curve=curve, synthetic_diagnostics=diag)
 
@@ -172,6 +181,10 @@ def main():
     parser.add_argument('--refresh', type=int, default=2000, help='gradient steps between synthetic refreshes (B, M1)')
     parser.add_argument('--actor-noise', type=float, default=.1)
     parser.add_argument('--m1-epsilon', type=float, default=.1, help='epsilon of the hyper-Q rollout policy (M1 arms)')
+    parser.add_argument('--model', default=None, help='phase 2: ensemble checkpoint from train_model.py')
+    parser.add_argument('--penalty', default='none', choices=('none', 'step', 'rollout'))
+    parser.add_argument('--penalty-coef', type=float, default=1.)
+    parser.add_argument('--model-sample', type=int, default=1, help='1: sample the Gaussian; 0: mean prediction')
     parser.add_argument('--device', default='cpu')
     args = parser.parse_args()
 
@@ -182,16 +195,22 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     lom_mask = oracle_lom_mask(env, data, meta['noise'], out / 'oracle_lom_choice.npy', np.random.default_rng(12345)) \
         if 'lom' in args.arms else None
+    sim = None
+    if args.model:
+        net, _ = load_ensemble(args.model, device)
+        sim = LearnedDynamics(env, net, device, sample=bool(args.model_sample))
+    tag = f'+{args.penalty}{args.penalty_coef:g}' if (sim is not None and args.penalty != 'none') else ''
     for arm in args.arms:
         learners = ['bc'] if arm.startswith('bc') or arm == 'lom' else args.learners
         for learner_name in learners:
             for seed in args.seeds:
-                path = out / arm / learner_name / f'seed_{seed}.json'
+                path = out / (arm + tag) / learner_name / f'seed_{seed}.json'
                 if path.exists():
                     print(f'skip {path}', flush=True)
                     continue
                 print(f'== {arm} / {learner_name} / seed {seed}', flush=True)
-                result = run_one(arm, learner_name, seed, env, data, meta, args, device, lom_mask)
+                result = run_one(arm, learner_name, seed, env, data, meta, args, device, lom_mask, sim)
+                result['arm'] = arm + tag
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(json.dumps(result, indent=1))
 

@@ -33,9 +33,9 @@ def main():
         rows.setdefault((r['arm'], r['learner']), []).append(r)
     if not rows:
         raise SystemExit(f'no runs under {args.output}')
-    keys = sorted(rows, key=lambda k: (ORDER.index(k[0]) if k[0] in ORDER else 99, k[1]))
-    print(f"{'arm':<9} {'learner':<7} {'seeds':>5} {'score':>7} {'CI95':>17} {'return':>7} {'reach':>6} {'coll':>5} | "
-          f"{'hier':>7} | {'syn.coll':>8} {'switch':>7} {'ood_p90':>8} {'goal':>6}")
+    keys = sorted(rows, key=lambda k: (ORDER.index(k[0].split('+')[0]) if k[0].split('+')[0] in ORDER else 99, k[0], k[1]))
+    print(f"{'arm':<14} {'learner':<7} {'seeds':>5} {'score':>7} {'CI95':>17} {'return':>7} {'reach':>6} {'coll':>5} | "
+          f"{'hier':>7} | {'syn.coll':>8} {'switch':>7} {'ood_p90':>8} {'goal':>6} | {'err@5':>6} {'err@20':>6} {'trueColl':>8} {'rGap':>6}")
     for arm, learner in keys:
         rs = rows[(arm, learner)]
         score = [r['final']['normalized'] for r in rs]
@@ -43,12 +43,17 @@ def main():
         hier = [r['final'].get('hier_normalized') for r in rs if 'hier_normalized' in r['final']]
         d = [r['synthetic_diagnostics'] for r in rs if r.get('synthetic_diagnostics')]
         dm = lambda k: (f"{np.mean([x[k] for x in d if k in x and x[k] == x[k]]):.3f}" if d and any(k in x for x in d) else '-')
-        print(f"{arm:<9} {learner:<7} {len(rs):>5} {np.mean(score):>7.1f} [{lo:>7.1f}, {hi:>7.1f}] "
+        rep = [x for x in d if 'replay_state_error' in x]
+        re = lambda k: (f"{np.mean([x['replay_state_error'][k] for x in rep if k in x['replay_state_error']]):.3f}" if rep else '-')
+        rk = lambda k: (f"{np.mean([x[k] for x in rep]):.3f}" if rep else '-')
+        print(f"{arm:<14} {learner:<7} {len(rs):>5} {np.mean(score):>7.1f} [{lo:>7.1f}, {hi:>7.1f}] "
               f"{np.mean([r['final']['ret'] for r in rs]):>7.1f} {np.mean([r['final']['reach'] for r in rs]):>6.2f} "
               f"{np.mean([r['final']['collisions'] for r in rs]):>5.1f} | "
               f"{(f'{np.mean(hier):>7.1f}' if hier else f'{chr(45):>7}')} | {dm('collision_rate'):>8} {dm('fork_entry_switch_rate'):>7} "
-              f"{dm('ood_distance_p90'):>8} {dm('goal_rate'):>6}")
-    print('\nscore = 100 * (return - data mean) / (optimal route - data mean); hier = hierarchical deployment of M1 (hyper-Q + oracle styles)')
+              f"{dm('ood_distance_p90'):>8} {dm('goal_rate'):>6} | {re('5'):>6} {re('20'):>6} {rk('replay_true_collision_rate'):>8} {rk('replay_reward_gap_mean'):>6}")
+    print('\nscore = 100 * (return - data mean) / (optimal route - data mean); hier = hierarchical deployment of M1 (hyper-Q + oracle styles)\n'
+          'err@k = open-loop replay error of the synthetic action sequences in the true env (phase 2 only); trueColl = collisions the true env\n'
+          'would have produced on those sequences; rGap = synthetic reward - true reward (positive = model optimism)')
 
 
 if __name__ == '__main__':
