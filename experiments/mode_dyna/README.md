@@ -93,20 +93,41 @@ for s in 0 1 2 3 4; do
       --model $MBORL_DATA_ROOT/mode-dyna/fork_k3/model.pt --arms C D E B M1-b1 \
       --seeds $s --device cuda > $MBORL_DATA_ROOT/mode-dyna/phase2/log_none_seed$s.txt 2>&1 &
 done
-# 3. 惩罚：B（= 标准 MOPO）与 M1-b1 各加逐步 / rollout 级惩罚（目录名自动带 +step1 / +rollout1 后缀，可与上面同目录）
-for pen in step rollout; do for s in 0 1 2 3 4; do
+# 3.（h=20 无惩罚组结果之后，2026-10-15）第二批：
+#    (a) 在支撑内的 M1 变体：M1-fork（只在岔路口换）与 M1-b0（起点选一次）——无惩罚
+#    (b) 惩罚：B（= 标准 MOPO）与 M1-b1、M1-fork 各加 step / rollout / support 三种惩罚（目录自动带后缀）
+#    (c) h=5 全套
+for s in 0 1 2 3 4; do
   CUDA_VISIBLE_DEVICES=0 nohup python -m experiments.mode_dyna.run_phase1 \
       --data $MBORL_DATA_ROOT/mode-dyna/fork_k3/data.npz --output $MBORL_DATA_ROOT/mode-dyna/phase2 \
-      --model $MBORL_DATA_ROOT/mode-dyna/fork_k3/model.pt --arms B M1-b1 --penalty $pen --penalty-coef 1 \
+      --model $MBORL_DATA_ROOT/mode-dyna/fork_k3/model.pt --arms M1-fork M1-b0 \
+      --seeds $s --device cuda > $MBORL_DATA_ROOT/mode-dyna/phase2/log_insupport_seed$s.txt 2>&1 &
+done
+for pen in step rollout support; do for s in 0 1 2 3 4; do
+  CUDA_VISIBLE_DEVICES=0 nohup python -m experiments.mode_dyna.run_phase1 \
+      --data $MBORL_DATA_ROOT/mode-dyna/fork_k3/data.npz --output $MBORL_DATA_ROOT/mode-dyna/phase2 \
+      --model $MBORL_DATA_ROOT/mode-dyna/fork_k3/model.pt --arms B M1-b1 M1-fork --penalty $pen --penalty-coef 1 \
       --seeds $s --device cuda > $MBORL_DATA_ROOT/mode-dyna/phase2/log_${pen}_seed$s.txt 2>&1 &
 done; done
-# 并发 15 个进程偏多的话分两批。汇总：
+mkdir -p $MBORL_DATA_ROOT/mode-dyna/phase2-h5
+for s in 0 1 2 3 4; do
+  CUDA_VISIBLE_DEVICES=0 nohup python -m experiments.mode_dyna.run_phase1 \
+      --data $MBORL_DATA_ROOT/mode-dyna/fork_k3/data.npz --output $MBORL_DATA_ROOT/mode-dyna/phase2-h5 \
+      --model $MBORL_DATA_ROOT/mode-dyna/fork_k3/model.pt --arms C D E B M1-b1 M1-fork M1-b0 --horizon 5 \
+      --seeds $s --device cuda > $MBORL_DATA_ROOT/mode-dyna/phase2-h5/log_none_seed$s.txt 2>&1 &
+done
+# 一次别起超过 10 个进程；汇总：
 python -m experiments.mode_dyna.summarize --output $MBORL_DATA_ROOT/mode-dyna/phase2 | tee $MBORL_DATA_ROOT/mode-dyna/phase2/summary.txt
+python -m experiments.mode_dyna.summarize --output $MBORL_DATA_ROOT/mode-dyna/phase2-h5 | tee $MBORL_DATA_ROOT/mode-dyna/phase2-h5/summary.txt
 ```
+
+惩罚种类：`step` = MOPO（每转移扣 λ·集成分歧）；`rollout` = 同一 rollout 内分歧取平均后统一扣（模式级）；
+`support` = 扣 λ·(1 − 下一状态所在位置格子的数据占有率)，占有率 = min(1, 格内数据数/10)——和分歧的区别是：
+模型在数据完全没有的地方（墙里）可以"自信地错"，分歧抓不到，占有率抓得到。
 
 新增列（只在 `--model` 下有值）：`err@5 / err@20` 把合成动作序列在真实模拟器里从同一起点重放后的状态误差
 （归一化范数）；`trueColl` 真实模拟器在这些序列上会撞墙的比例（数据里没有撞墙样本，模型学不到墙，
-这是最主要的模型误差来源）；`rGap` 合成每步奖励 − 真实每步奖励（正 = 模型乐观，已扣除到达奖励）。
+这是最主要的模型误差来源）；`rGap` 合成每步奖励 − 真实每步奖励（正 = 模型乐观，已扣除到达奖励；带惩罚时为负）；`unc` / `sup` 合成转移的平均分歧 / 平均数据占有率。
 
 判读：M1-b1 对 B 的差距 ≥ 阶段 1 的 20 分 → H1 成立；B 需要惩罚而 M1-b1 不需要 → RQ2′ 第一问成立；
 `+rollout1` 优于 `+step1` → 模式级悲观有依据。阶段 1 的 A / bc50 / lom 不用重跑，直接对照。

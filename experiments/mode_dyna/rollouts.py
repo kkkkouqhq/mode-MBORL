@@ -43,6 +43,22 @@ class ModeFrequencyTable:
         return (rng.uniform(size=len(s)) < p).astype(np.int64)
 
 
+class SupportTable:
+    """Data occupancy on the position grid: support(s) in [0, 1] = min(1, count(cell) / c_ref).
+
+    A support-based penalty contrasts with ensemble disagreement: the model can be confidently wrong
+    where the data has nothing at all (e.g. inside a wall), and disagreement does not flag that.
+    """
+    def __init__(self, env, data, c_ref=10):
+        self.table = ModeFrequencyTable(env, data)
+        cells = self.table.cell(data['observations'])
+        counts = np.bincount(np.ravel_multi_index(cells, self.table.shape), minlength=int(np.prod(self.table.shape)))
+        self.support = np.minimum(1., counts / c_ref).reshape(self.table.shape)
+
+    def __call__(self, s):
+        return self.support[self.table.cell(s)].astype(np.float32)
+
+
 def oracle_mode_choice(env, s0, noise, rng, repeats=8, gamma=.99):
     """argmax_k of the MC estimate of Q^{P_k}(s0) (commit to style k from s0 onward)."""
     rep = np.repeat(s0, repeats, 0)
@@ -53,24 +69,26 @@ def oracle_mode_choice(env, s0, noise, rng, repeats=8, gamma=.99):
     return np.argmax(np.stack(q, 1), 1)
 
 
-def _collect(env, s0, act_fn, h, rng, sim=None, penalty='none', lam=0.):
+def _collect(env, s0, act_fn, h, rng, sim=None, penalty='none', lam=0., support=None):
     """Roll `h` steps with act_fn(states, t, rng) -> (actions, modes) in `sim` (default: the true env).
 
     Returns a flat transition dict plus the per-step sequences (`seq`, shape (T, n, ...)) for replay
     diagnostics. With a learned model, `penalty` subtracts lam * disagreement per step ('step') or the
-    rollout-mean disagreement from every step of that rollout ('rollout').
+    rollout-mean disagreement from every step of that rollout ('rollout'), or lam * (1 - data support of
+    the next state) per step ('support', needs a SupportTable).
     """
     sim = env if sim is None else sim
     s = s0.copy()
     n = len(s)
     alive = np.ones(n, bool)
-    seq = {k: [] for k in ('s', 'a', 'r', 's2', 'done', 'mode', 'collided', 'unc', 'alive')}
+    seq = {k: [] for k in ('s', 'a', 'r', 's2', 'done', 'mode', 'collided', 'unc', 'sup', 'alive')}
     for t in range(h):
         a, mode = act_fn(s, t, rng)
         nxt, r, done, info = sim.step(s, a, rng)
         unc = info.get('unc', np.zeros(n, np.float32))
+        sup = support(nxt) if support is not None else np.ones(n, np.float32)
         for k, v in (('s', s), ('a', a), ('r', r), ('s2', nxt), ('done', done), ('mode', mode),
-                     ('collided', info['collided']), ('unc', unc), ('alive', alive)):
+                     ('collided', info['collided']), ('unc', unc), ('sup', sup), ('alive', alive)):
             seq[k].append(np.asarray(v).copy())
         alive = alive & ~done
         s = np.where(alive[:, None], nxt, s)
@@ -83,10 +101,14 @@ def _collect(env, s0, act_fn, h, rng, sim=None, penalty='none', lam=0.):
         w = seq['alive'].astype(np.float32)
         mean_unc = (seq['unc'] * w).sum(0) / np.maximum(w.sum(0), 1)
         seq['r'] = seq['r'] - lam * mean_unc[None]
+    elif penalty == 'support':
+        if support is None:
+            raise ValueError("penalty='support' needs a SupportTable")
+        seq['r'] = seq['r'] - lam * (1. - seq['sup'])
     elif penalty != 'none':
         raise ValueError(penalty)
     m = seq['alive']
-    out = {k: seq[k][m] for k in ('s', 'a', 'r', 's2', 'done', 'mode', 'collided', 'unc')}
+    out = {k: seq[k][m] for k in ('s', 'a', 'r', 's2', 'done', 'mode', 'collided', 'unc', 'sup')}
     out['rid'] = np.broadcast_to(np.arange(n)[None], m.shape)[m]
     out['seq'] = seq
     out['s0'] = s0.copy()
@@ -98,7 +120,7 @@ def style_actions(env, s, mode, noise, rng):
     return controller_action(env, s, choice, noise, rng)
 
 
-def generate(arm, env, data, n_starts, h, rng, *, noise=.3, table=None, actor_policy=None, sim=None, penalty='none', lam=0.):
+def generate(arm, env, data, n_starts, h, rng, *, noise=.3, table=None, actor_policy=None, sim=None, penalty='none', lam=0., support=None):
     """Synthetic transitions for one arm. States keep their full batch length inside _collect, so a
     per-rollout mode array can be indexed directly at every step."""
     idx = rng.choice(len(data['observations']), n_starts, replace=False)
@@ -114,7 +136,7 @@ def generate(arm, env, data, n_starts, h, rng, *, noise=.3, table=None, actor_po
         act = lambda s, t, g: (actor_policy(s, t, g), np.full(len(s), -1, np.int64))
     else:
         raise ValueError(arm)
-    return _collect(env, s0, act, h, rng, sim=sim, penalty=penalty, lam=lam)
+    return _collect(env, s0, act, h, rng, sim=sim, penalty=penalty, lam=lam, support=support)
 
 
 def diagnostics(env, batch, data_positions, replay=False):
@@ -125,7 +147,7 @@ def diagnostics(env, batch, data_positions, replay=False):
     entered = ~env.in_fork(s[:, 0]) & env.in_fork(s2[:, 0])
     out = dict(transitions=int(len(s)), collision_rate=float(batch['collided'].mean()),
                mean_reward=float(batch['r'].mean()), goal_rate=float(batch['done'].mean()),
-               mean_unc=float(batch['unc'].mean()))
+               mean_unc=float(batch['unc'].mean()), mean_support=float(batch['sup'].mean()))
     if batch['mode'].min() >= 0:
         switch = batch['mode'][entered] != env.passage(s2[entered, 1])
         out['fork_entry_switch_rate'] = float(switch.mean()) if entered.any() else float('nan')
