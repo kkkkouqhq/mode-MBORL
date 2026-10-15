@@ -39,7 +39,7 @@ from .fork_env import ForkEnv
 from .hyper import HyperQ, generate_hyper, hierarchical_policy
 from .learners import Buffer, Normalizer, make_learner, real_transitions, top_fraction_mask, torch_policy
 from .model import LearnedDynamics, load_ensemble
-from .rollouts import ModeFrequencyTable, diagnostics, generate, oracle_mode_choice
+from .rollouts import ModeFrequencyTable, SupportTable, diagnostics, generate, oracle_mode_choice
 
 FIXED_ARMS = ('C', 'D', 'E')
 M1_PREFIX = 'M1-'
@@ -112,7 +112,8 @@ def run_one(arm, learner_name, seed, env, data, meta, args, device, lom_mask, si
     n_starts = max(1, syn_size // h)
     diag = None
     hyper = None
-    simkw = dict(sim=sim, penalty=args.penalty if sim is not None else 'none', lam=args.penalty_coef)
+    simkw = dict(sim=sim, penalty=args.penalty if sim is not None else 'none', lam=args.penalty_coef,
+                 support=SupportTable(env, data) if sim is not None else None)
     replay = sim is not None
     if arm in FIXED_ARMS:
         batch = generate(arm, env, data, n_starts, h, rng, noise=noise, table=table, **simkw)
@@ -182,7 +183,7 @@ def main():
     parser.add_argument('--actor-noise', type=float, default=.1)
     parser.add_argument('--m1-epsilon', type=float, default=.1, help='epsilon of the hyper-Q rollout policy (M1 arms)')
     parser.add_argument('--model', default=None, help='phase 2: ensemble checkpoint from train_model.py')
-    parser.add_argument('--penalty', default='none', choices=('none', 'step', 'rollout'))
+    parser.add_argument('--penalty', default='none', choices=('none', 'step', 'rollout', 'support'))
     parser.add_argument('--penalty-coef', type=float, default=1.)
     parser.add_argument('--model-sample', type=int, default=1, help='1: sample the Gaussian; 0: mean prediction')
     parser.add_argument('--device', default='cpu')

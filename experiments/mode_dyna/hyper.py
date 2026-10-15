@@ -89,11 +89,11 @@ def sticky_mode_policy(env, hyper, beta, switch_rule, epsilon, noise, random_mod
 
 
 def generate_hyper(env, data, hyper, n_starts, h, rng, *, beta, switch_rule, epsilon=.1, noise=.3, random_modes=False,
-                   sim=None, penalty='none', lam=0.):
+                   sim=None, penalty='none', lam=0., support=None):
     idx = rng.choice(len(data['observations']), n_starts, replace=False)
     s0 = data['observations'][idx].astype(np.float32)
     return _collect(env, s0, sticky_mode_policy(env, hyper, beta, switch_rule, epsilon, noise, random_modes), h, rng,
-                    sim=sim, penalty=penalty, lam=lam)
+                    sim=sim, penalty=penalty, lam=lam, support=support)
 
 
 def hierarchical_policy(env, hyper, beta, switch_rule):

@@ -35,7 +35,7 @@ def main():
         raise SystemExit(f'no runs under {args.output}')
     keys = sorted(rows, key=lambda k: (ORDER.index(k[0].split('+')[0]) if k[0].split('+')[0] in ORDER else 99, k[0], k[1]))
     print(f"{'arm':<14} {'learner':<7} {'seeds':>5} {'score':>7} {'CI95':>17} {'return':>7} {'reach':>6} {'coll':>5} | "
-          f"{'hier':>7} | {'syn.coll':>8} {'switch':>7} {'ood_p90':>8} {'goal':>6} | {'err@5':>6} {'err@20':>6} {'trueColl':>8} {'rGap':>6}")
+          f"{'hier':>7} | {'syn.coll':>8} {'switch':>7} {'ood_p90':>8} {'goal':>6} | {'err@5':>6} {'err@20':>6} {'trueColl':>8} {'rGap':>6} {'unc':>5} {'sup':>5}")
     for arm, learner in keys:
         rs = rows[(arm, learner)]
         score = [r['final']['normalized'] for r in rs]
@@ -50,7 +50,8 @@ def main():
               f"{np.mean([r['final']['ret'] for r in rs]):>7.1f} {np.mean([r['final']['reach'] for r in rs]):>6.2f} "
               f"{np.mean([r['final']['collisions'] for r in rs]):>5.1f} | "
               f"{(f'{np.mean(hier):>7.1f}' if hier else f'{chr(45):>7}')} | {dm('collision_rate'):>8} {dm('fork_entry_switch_rate'):>7} "
-              f"{dm('ood_distance_p90'):>8} {dm('goal_rate'):>6} | {re('5'):>6} {re('20'):>6} {rk('replay_true_collision_rate'):>8} {rk('replay_reward_gap_mean'):>6}")
+              f"{dm('ood_distance_p90'):>8} {dm('goal_rate'):>6} | {re('5'):>6} {re('20'):>6} {rk('replay_true_collision_rate'):>8} {rk('replay_reward_gap_mean'):>6} "
+              f"{dm('mean_unc'):>5} {dm('mean_support'):>5}")
     print('\nscore = 100 * (return - data mean) / (optimal route - data mean); hier = hierarchical deployment of M1 (hyper-Q + oracle styles)\n'
           'err@k = open-loop replay error of the synthetic action sequences in the true env (phase 2 only); trueColl = collisions the true env\n'
           'would have produced on those sequences; rGap = synthetic reward - true reward (positive = model optimism)')
