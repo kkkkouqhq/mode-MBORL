@@ -15,6 +15,7 @@ import torch
 
 from .hyper import generate_hyper
 from .model import LearnedDynamics, save_ensemble, train_ensemble
+from .behaviors import make_choice, policy_from_choice
 from .rollouts import ModeFrequencyTable, diagnostics, generate
 from .run_phase1 import env_from_meta, load_dataset
 
@@ -78,6 +79,38 @@ def rollout_error_by_arm(model, env, data, rng, horizons=(5, 20), n_starts=2000)
     return rows
 
 
+def mode_ranking_fidelity(model, env, data, rng, horizon=20, n_states=512, repeats=8, gamma=.99, noise=.3):
+    """Can the model tell WHICH mode is better? At decision states, roll each style for `horizon` steps
+    in the model and in the true env; compare the h-step return gap Q_up - Q_down (sign agreement and
+    correlation). A model can execute a mode accurately and still be useless for choosing one if the
+    mode-relevant dynamics (here: mud slowdown) is what it gets wrong."""
+    X = data['observations']
+    pool = np.flatnonzero(env.in_fork(X[:, 0]))
+    s0 = X[rng.choice(pool, min(n_states, len(pool)), replace=False)].astype(np.float32)
+    rep = np.repeat(s0, repeats, 0)
+    gaps = {}
+    for name, sim in (('true', env), ('model', model)):
+        q = []
+        for pid in (0, 1):
+            pol = policy_from_choice(env, make_choice(pid, len(rep), env.k, rng), noise)
+            st, ret, alive, disc = rep.copy(), np.zeros(len(rep)), np.ones(len(rep), bool), 1.
+            for t in range(horizon):
+                nxt, r, done, _ = sim.step(st, pol(st, t, rng), rng)
+                ret += disc * np.where(alive, r, 0.)
+                alive &= ~done
+                st = np.where(alive[:, None], nxt, st)
+                disc *= gamma
+            q.append(ret.reshape(len(s0), repeats).mean(1))
+        gaps[name] = q[0] - q[1]
+    t, m = gaps['true'], gaps['model']
+    nonzero = np.abs(t) > .5                                # ignore states where the true gap is ~0 (sign is noise)
+    decisive = np.abs(t) > np.quantile(np.abs(t), .75)       # states where the choice matters most in truth
+    agree = lambda mask: float((np.sign(t[mask]) == np.sign(m[mask])).mean()) if mask.any() else float('nan')
+    return dict(sign_agreement=agree(nonzero), sign_agreement_decisive=agree(decisive), nonzero_fraction=float(nonzero.mean()),
+                gap_correlation=float(np.corrcoef(t, m)[0, 1]), true_gap_sd=float(t.std()), model_gap_sd=float(m.std()),
+                horizon=horizon)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--data', required=True)
@@ -97,6 +130,7 @@ def main():
     info.update(open_loop_error(model, env, data, rng))
     info['per_dim_relative_rmse'] = per_dim_error(model, data, rng)
     info['rollout_error_by_arm'] = rollout_error_by_arm(model, env, data, rng)
+    info['mode_ranking_fidelity'] = {str(h): mode_ranking_fidelity(model, env, data, rng, horizon=h) for h in (5, 20)}
     save_ensemble(net, info, args.output)
     Path(args.output).with_suffix('.json').write_text(json.dumps(info, indent=1))
     print('teacher-forced open-loop error (state-std units) at k=1/5/10/20:', {k: round(v, 3) for k, v in info['open_loop_error'].items()})
@@ -111,6 +145,10 @@ def main():
         print(f"  {r['arm']:<15}{r['horizon']:>3} {e.get('1', float('nan')):6.3f} {e.get('5', float('nan')):6.3f} {e.get('20', float('nan')):7.3f} "
               f"{r['replay_true_collision_rate']:9.4f} {r['replay_reward_gap_mean']:6.3f} {r['ood_distance_p90']:6.3f} {r['mean_unc']:6.3f} "
               f"{(f'{sw:7.3f}' if sw is not None and sw == sw else f'{chr(45):>7}')}")
+    print('\nmode-ranking fidelity (does the model agree with the true env on WHICH style is better from a decision state?):')
+    for h, f in info['mode_ranking_fidelity'].items():
+        print(f"  h={h}: sign agreement {f['sign_agreement']:.2f} on {f['nonzero_fraction']:.0%} states with |true gap|>0.5 (top-quartile gaps {f['sign_agreement_decisive']:.2f}), "
+              f"gap corr {f['gap_correlation']:.2f}, true gap sd {f['true_gap_sd']:.2f} vs model gap sd {f['model_gap_sd']:.2f}  [0.5 = coin flip]")
     print(f'saved {args.output}')
 
 
