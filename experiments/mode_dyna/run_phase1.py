@@ -9,6 +9,8 @@ Arms (phase1-design.md section 5):
   M1-b<beta> / M1-fork   hyper-Q mode-level on-policy rollouts with stickiness beta (refreshing buffer);
                          M1-fork = beta 1 but re-drawing only in fork regions
   M1r-b<beta> / M1r-fork mode drawn UNIFORMLY at random (no hyper-Q): structured exploration without selection
+  M1real-b<beta> / M1real-fork   hyper-Q trained on REAL transitions only (LOM's selector, never sees model data);
+                         the model is used only to execute/compose the selected modes (learned-selector analogue of E)
   --m1-epsilon           exploration rate of the hyper-Q rollout policy (0 = greedy sticky; isolates stickiness)
 
 Phase 2 (learned dynamics): pass --model <ensemble.pt> (from train_model.py); all synthetic arms then
@@ -86,7 +88,7 @@ def parse_m1(arm):
 
 
 def is_m1(arm):
-    return arm.startswith('M1-') or arm.startswith('M1r-')
+    return arm.startswith('M1-') or arm.startswith('M1r-') or arm.startswith('M1real-')
 
 
 def run_one(arm, learner_name, seed, env, data, meta, args, device, lom_mask, sim=None):
@@ -143,7 +145,8 @@ def run_one(arm, learner_name, seed, env, data, meta, args, device, lom_mask, si
         b = buffer.sample(args.batch_size, frac, g)
         info = learner.update(b, g)
         if hyper is not None:
-            info.update(hyper.update(b))
+            # M1real: the selector only ever sees real transitions; the model is for composition only.
+            info.update(hyper.update(buffer.sample(args.batch_size, 0., g) if arm.startswith('M1real-') else b))
         if (arm == 'B' or hyper is not None) and step % args.refresh == 0:
             refresh(max(1, n_starts // 10))
         if step % args.eval_every == 0 or step == args.steps:

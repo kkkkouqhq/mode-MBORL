@@ -11,7 +11,7 @@ from pathlib import Path
 
 import numpy as np
 
-ORDER = ['A', 'bc10', 'bc50', 'lom', 'C', 'D', 'E', 'M1r-b0', 'M1r-b0.5', 'M1r-b1', 'M1r-fork', 'M1-b0', 'M1-b0.1', 'M1-b0.5', 'M1-b1', 'M1-fork', 'B']
+ORDER = ['A', 'bc10', 'bc50', 'lom', 'C', 'D', 'E', 'M1r-b0', 'M1r-b0.5', 'M1r-b1', 'M1r-fork', 'M1-b0', 'M1-b0.1', 'M1-b0.5', 'M1-b1', 'M1-fork', 'M1real-b0', 'M1real-b1', 'M1real-fork', 'B']
 
 
 def ci(values, rng, n=2000):

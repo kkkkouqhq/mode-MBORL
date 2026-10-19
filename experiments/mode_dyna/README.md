@@ -125,6 +125,22 @@ python -m experiments.mode_dyna.summarize --output $MBORL_DATA_ROOT/mode-dyna/ph
 `support` = 扣 λ·(1 − 下一状态所在位置格子的数据占有率)，占有率 = min(1, 格内数据数/10)——和分歧的区别是：
 模型在数据完全没有的地方（墙里）可以"自信地错"，分歧抓不到，占有率抓得到。
 
+第三批（2026-10-19，阶段 2 第二批结果之后）：**选择器只看真实数据、模型只负责组合**（E 的学习版），以及 E 本身加 support 惩罚：
+
+```bash
+for H in 5 20; do OUT=$MBORL_DATA_ROOT/mode-dyna/phase2$([ $H = 5 ] && echo -h5); for s in 0 1 2 3 4; do
+  CUDA_VISIBLE_DEVICES=0 nohup python -m experiments.mode_dyna.run_phase1 \
+      --data $MBORL_DATA_ROOT/mode-dyna/fork_k3/data.npz --output $OUT --horizon $H \
+      --model $MBORL_DATA_ROOT/mode-dyna/fork_k3/model.pt --arms M1real-fork M1real-b1 E --penalty support --penalty-coef 1 \
+      --seeds $s --device cuda > $OUT/log_real_sup_seed$s.txt 2>&1 &
+  CUDA_VISIBLE_DEVICES=0 nohup python -m experiments.mode_dyna.run_phase1 \
+      --data $MBORL_DATA_ROOT/mode-dyna/fork_k3/data.npz --output $OUT --horizon $H \
+      --model $MBORL_DATA_ROOT/mode-dyna/fork_k3/model.pt --arms M1real-fork M1real-b1 \
+      --seeds $s --device cuda > $OUT/log_real_seed$s.txt 2>&1 &
+done; done
+# 另：重新跑一次 train_model（代码已加"模式排序保真度"诊断，不用重训也行：加 --steps 0 不支持，直接重训 20k 步几分钟）
+```
+
 新增列（只在 `--model` 下有值）：`err@5 / err@20` 把合成动作序列在真实模拟器里从同一起点重放后的状态误差
 （归一化范数）；`trueColl` 真实模拟器在这些序列上会撞墙的比例（数据里没有撞墙样本，模型学不到墙，
 这是最主要的模型误差来源）；`rGap` 合成每步奖励 − 真实每步奖励（正 = 模型乐观，已扣除到达奖励；带惩罚时为负）；`unc` / `sup` 合成转移的平均分歧 / 平均数据占有率。
