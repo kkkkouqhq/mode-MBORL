@@ -104,9 +104,13 @@ def sticky_mode_policy(env, hyper, beta, switch_rule, epsilon, noise, random_mod
         if t == 0:
             state['mode'] = choose(s, rng)
         else:
-            redraw = rng.uniform(size=len(s)) < beta
-            if switch_rule == 'fork':
-                redraw &= env.in_fork(s[:, 0])
+            if switch_rule.startswith('every'):
+                n = int(switch_rule[5:])
+                redraw = np.full(len(s), t % n == 0)
+            else:
+                redraw = rng.uniform(size=len(s)) < beta
+                if switch_rule == 'fork':
+                    redraw &= env.in_fork(s[:, 0])
             if redraw.any():
                 state['mode'] = np.where(redraw, choose(s, rng), state['mode'])
         return style_actions(env, s, state['mode'], noise, rng), state['mode'].copy()

@@ -36,7 +36,7 @@ def windows(data, n, gamma):
     disc = gamma ** np.arange(n)
     R = np.stack([data['rewards'][idx + j] for j in range(n)], 1) @ disc
     A = np.concatenate([data['actions'][idx + j] for j in range(n)], 1)
-    return dict(s=data['observations'][idx], k=lab[idx], a=A, s2=data['next_observations'][idx + n - 1], R=R.astype(np.float32))
+    return dict(s=data['observations'][idx], k=lab[idx], a=A, s2=data['next_observations'][idx + n - 1], R=R.astype(np.float32), ep=ep[idx])
 
 
 class ChunkNet(nn.Module):
@@ -50,11 +50,13 @@ class ChunkNet(nn.Module):
         return self.net((x - self.in_mean) / self.in_std) * self.out_std + self.out_mean
 
 
-def fit(X, Y, device, steps, seed, holdout=.1):
+def fit(X, Y, device, steps, seed, episode_ids, holdout=.1):
+    """Deterministic MLP fit with an EPISODE-level holdout (overlapping windows would leak across a random split)."""
     rng = np.random.default_rng(seed)
     torch.manual_seed(seed)
-    perm = rng.permutation(len(X)); nv = int(len(X) * holdout)
-    val, tr = perm[:nv], perm[nv:]
+    eps = np.unique(episode_ids); rng.shuffle(eps)
+    val_mask = np.isin(episode_ids, eps[:max(1, int(len(eps) * holdout))])
+    val, tr = np.flatnonzero(val_mask), np.flatnonzero(~val_mask)
     net = ChunkNet(X.shape[1], Y.shape[1]).to(device)
     net.in_mean.copy_(torch.as_tensor(X[tr].mean(0))); net.in_std.copy_(torch.as_tensor(X[tr].std(0) + 1e-6))
     net.out_mean.copy_(torch.as_tensor(Y[tr].mean(0))); net.out_std.copy_(torch.as_tensor(Y[tr].std(0) + 1e-6))
@@ -90,6 +92,27 @@ def rollout_gaps(sim, env, s0, noise, rng, n, gamma, repeats=8):
     return q[0] - q[1], prog[0] - prog[1]
 
 
+def long_horizon_gap(env, s0, noise, rng, L=300, gamma=.99, repeats=8):
+    """Reference for SELECTION quality: discounted return of committing to k for L steps (true env, MC)."""
+    rep = np.repeat(s0, repeats, 0)
+    q = []
+    for pid in (0, 1):
+        pol = policy_from_choice(env, make_choice(pid, len(rep), env.k, rng), noise)
+        q.append(env.rollout(rep, pol, rng, steps=L, gamma=gamma)['ret'].reshape(len(s0), repeats).mean(1))
+    return q[0] - q[1]
+
+
+def selection_regret(ref_gap, pred_gap, thresh):
+    """Return lost by choosing argmax of pred_gap instead of argmax of ref_gap, averaged over states where the
+    reference choice is non-trivial (|ref_gap| > thresh); plus the fraction of such states and sign agreement."""
+    nz = np.abs(ref_gap) > thresh
+    wrong = (np.sign(ref_gap) != np.sign(pred_gap)) & nz
+    regret = np.where(wrong, np.abs(ref_gap), 0.)
+    return dict(decisive_fraction=float(nz.mean()), sign_agreement=float((~wrong[nz]).mean()) if nz.any() else float('nan'),
+                mean_regret=float(regret[nz].mean()) if nz.any() else float('nan'),
+                regret_over_oracle_gap=float(regret[nz].mean() / np.abs(ref_gap[nz]).mean()) if nz.any() else float('nan'))
+
+
 def fidelity(t, m):
     nz = np.abs(t) > .5
     top = np.abs(t) > np.quantile(np.abs(t), .75)
@@ -122,12 +145,16 @@ def main():
     pool = np.flatnonzero(env.in_fork(X[:, 0]))
     s0 = X[rng.choice(pool, min(args.states, len(pool)), replace=False)].astype(np.float32)
     scale = np.array([env.length, 1., 1., env.vy_max], np.float32)
+    ref = long_horizon_gap(env, s0, noise, rng)
+    thresh = .1 * (meta['reference_returns']['optimal_route'] - meta['reference_returns']['data_mean'])
+    print(f"selection reference: long-horizon (300-step) commitment value gap, sd {ref.std():.2f}; decisive if |gap| > {thresh:.2f} "
+          f"({(np.abs(ref) > thresh).mean():.0%} of decision states)")
     for n in args.chunk:
         w = windows(data, n, gamma)
         onehot = np.eye(2, dtype=np.float32)[w['k']]
         Y = np.concatenate([w['s2'][:, :4] - w['s'][:, :4], w['R'][:, None]], 1).astype(np.float32)
-        mode_net, mode_err = fit(np.concatenate([w['s'], onehot], 1).astype(np.float32), Y, device, args.steps, args.seed)
-        act_net, act_err = fit(np.concatenate([w['s'], w['a']], 1).astype(np.float32), Y, device, args.steps, args.seed)
+        mode_net, mode_err = fit(np.concatenate([w['s'], onehot], 1).astype(np.float32), Y, device, args.steps, args.seed, w['ep'])
+        act_net, act_err = fit(np.concatenate([w['s'], w['a']], 1).astype(np.float32), Y, device, args.steps, args.seed, w['ep'])
         t_ret, t_prog = rollout_gaps(env, env, s0, noise, rng, n, gamma)
         with torch.no_grad():
             st = torch.as_tensor(s0, device=device)
@@ -138,10 +165,14 @@ def main():
                    true_return_gap_sd=float(t_ret.std()), true_progress_gap_sd=float(t_prog.std()),
                    mode_chunk_return_fidelity=fidelity(t_ret, out[0][:, 4] - out[1][:, 4]),
                    mode_chunk_progress_fidelity=fidelity(t_prog / max(t_prog.std(), 1e-6) * 2, (out[0][:, 0] - out[1][:, 0]) / max(t_prog.std(), 1e-6) * 2))
+        row['selection_regret'] = {'true_env_progress': selection_regret(ref, t_prog, thresh),
+                                   'true_env_return': selection_regret(ref, t_ret, thresh),
+                                   'mode_chunk_progress': selection_regret(ref, out[0][:, 0] - out[1][:, 0], thresh)}
         if auto is not None:
             a_ret, a_prog = rollout_gaps(auto, env, s0, noise, rng, n, gamma)
             row['autoregressive_return_fidelity'] = fidelity(t_ret, a_ret)
             row['autoregressive_progress_fidelity'] = fidelity(t_prog / max(t_prog.std(), 1e-6) * 2, a_prog / max(t_prog.std(), 1e-6) * 2)
+            row['selection_regret']['autoregressive_progress'] = selection_regret(ref, a_prog, thresh)
         report[str(n)] = row
         print(f"n={n}: {row['windows']} windows | n-step state RMSE (range units): mode-chunk {row['mode_chunk_val_rmse_state']:.4f}, "
               f"action-chunk {row['action_chunk_val_rmse_state']:.4f} | true gap sd: return {row['true_return_gap_sd']:.2f}, progress {row['true_progress_gap_sd']:.3f}")
@@ -152,6 +183,8 @@ def main():
                 g = row[f'autoregressive_{what}_fidelity']
                 line += f"   | autoregressive 1-step: sign {g['sign_agreement']:.2f} (top {g['sign_agreement_top_quartile']:.2f}), corr {g['gap_correlation']:.2f}"
             print(line)
+        print(f"      selection regret vs 300-step commitment value (decisive states only; regret / mean |gap|): " +
+              ", ".join(f"{k} {v['regret_over_oracle_gap']:.2f} (agree {v['sign_agreement']:.2f})" for k, v in row['selection_regret'].items()))
     if args.output:
         open(args.output, 'w').write(json.dumps(report, indent=1))
 
