@@ -12,6 +12,9 @@ Arms (phase1-design.md section 5):
   M1real-b<beta> / M1real-fork   hyper-Q trained on REAL transitions only (LOM's selector, never sees model data);
                          the model is used only to execute/compose the selected modes (learned-selector analogue of E)
   --m1-epsilon           exploration rate of the hyper-Q rollout policy (0 = greedy sticky; isolates stickiness)
+  --hyper-bootstrap      max (default) | sarsa (Q of committing to k, = learned arm E) | masked (max over locally supported modes);
+                         run directories get a '~<bootstrap>' suffix when not 'max'
+  lomq                   no synthetic data; only trains the real-data hyper-Q and reports its deployment (learned LOM baseline)
 
 Phase 2 (learned dynamics): pass --model <ensemble.pt> (from train_model.py); all synthetic arms then
 step the learned model instead of the true env, optionally with --penalty step|rollout --penalty-coef lam.
@@ -104,7 +107,7 @@ def run_one(arm, learner_name, seed, env, data, meta, args, device, lom_mask, si
     else:
         mask = None
     real = real_transitions(data, mask)
-    uses_synthetic = arm not in ('A',) and not arm.startswith('bc') and arm != 'lom'
+    uses_synthetic = arm not in ('A', 'lomq') and not arm.startswith('bc') and arm != 'lom'
     syn_size = int(args.synthetic_ratio * len(data['observations']))
     buffer = Buffer(real, device, synthetic_capacity=syn_size if uses_synthetic else 0)
     learner = make_learner(learner_name, data, device)
@@ -121,10 +124,10 @@ def run_one(arm, learner_name, seed, env, data, meta, args, device, lom_mask, si
         batch = generate(arm, env, data, n_starts, h, rng, noise=noise, table=table, **simkw)
         buffer.add_synthetic(batch)
         diag = diagnostics(env, batch, data_positions, replay=replay)
-    elif is_m1(arm):
+    elif is_m1(arm) or arm == 'lomq':
         hyper = HyperQ(Normalizer(data['observations'].mean(0), data['observations'].std(0)).to(device),
-                       data['observations'].shape[1], 2, device)
-        m1 = parse_m1(arm)
+                       data['observations'].shape[1], 2, device, bootstrap=args.hyper_bootstrap, table=table)
+        m1 = parse_m1(arm) if is_m1(arm) else dict(beta=1., switch_rule='fork', random_modes=False)
 
     def refresh(chunk_starts):
         nonlocal diag
@@ -137,7 +140,7 @@ def run_one(arm, learner_name, seed, env, data, meta, args, device, lom_mask, si
         diag = diagnostics(env, batch, data_positions, replay=replay)
 
     if arm == 'B' or is_m1(arm):
-        refresh(n_starts)                       # initial fill from the untrained policy
+        refresh(n_starts)                       # lomq: no synthetic data at all                       # initial fill from the untrained policy
     curve = []
     started = time.perf_counter()
     frac = args.synthetic_fraction if uses_synthetic else 0.
@@ -146,8 +149,8 @@ def run_one(arm, learner_name, seed, env, data, meta, args, device, lom_mask, si
         info = learner.update(b, g)
         if hyper is not None:
             # M1real: the selector only ever sees real transitions; the model is for composition only.
-            info.update(hyper.update(buffer.sample(args.batch_size, 0., g) if arm.startswith('M1real-') else b))
-        if (arm == 'B' or hyper is not None) and step % args.refresh == 0:
+            info.update(hyper.update(buffer.sample(args.batch_size, 0., g) if (arm.startswith('M1real-') or arm == 'lomq') else b))
+        if (arm == 'B' or is_m1(arm)) and step % args.refresh == 0:
             refresh(max(1, n_starts // 10))
         if step % args.eval_every == 0 or step == args.steps:
             row = dict(step=step, seconds=time.perf_counter() - started, **{k: v for k, v in info.items() if v == v},
@@ -164,6 +167,7 @@ def run_one(arm, learner_name, seed, env, data, meta, args, device, lom_mask, si
         final.update({f'hier_{k}': float(np.mean([r[f'hier_{k}'] for r in last])) for k in ('normalized', 'ret')})
     return dict(arm=arm, learner=learner_name, seed=seed, horizon=h, steps=args.steps, synthetic_fraction=frac, m1_epsilon=args.m1_epsilon,
                 model=args.model, penalty=simkw['penalty'], penalty_coef=args.penalty_coef if sim is not None else 0.,
+                hyper_bootstrap=args.hyper_bootstrap,
                 synthetic_size=syn_size if uses_synthetic else 0, real_size=int(len(real['s'])),
                 final=final, curve=curve, synthetic_diagnostics=diag)
 
@@ -185,6 +189,7 @@ def main():
     parser.add_argument('--refresh', type=int, default=2000, help='gradient steps between synthetic refreshes (B, M1)')
     parser.add_argument('--actor-noise', type=float, default=.1)
     parser.add_argument('--m1-epsilon', type=float, default=.1, help='epsilon of the hyper-Q rollout policy (M1 arms)')
+    parser.add_argument('--hyper-bootstrap', default='max', choices=('max', 'sarsa', 'masked'))
     parser.add_argument('--model', default=None, help='phase 2: ensemble checkpoint from train_model.py')
     parser.add_argument('--penalty', default='none', choices=('none', 'step', 'rollout', 'support'))
     parser.add_argument('--penalty-coef', type=float, default=1.)
@@ -204,6 +209,7 @@ def main():
         net, _ = load_ensemble(args.model, device)
         sim = LearnedDynamics(env, net, device, sample=bool(args.model_sample))
     tag = f'+{args.penalty}{args.penalty_coef:g}' if (sim is not None and args.penalty != 'none') else ''
+    tag += f'~{args.hyper_bootstrap}' if args.hyper_bootstrap != 'max' else ''
     for arm in args.arms:
         learners = ['bc'] if arm.startswith('bc') or arm == 'lom' else args.learners
         for learner_name in learners:

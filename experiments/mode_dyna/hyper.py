@@ -21,8 +21,16 @@ from .rollouts import _collect, style_actions
 
 
 class HyperQ:
-    def __init__(self, norm, state_dim, modes, device, gamma=.99, lr=3e-4):
+    """Q_H(s, k): value of mode k at s.
+
+    bootstrap='max'    r + gamma max_k' Q(s', k')          greedy over modes; k' may be unobserved at s' (OOD mode)
+    bootstrap='sarsa'  r + gamma Q(s', k)                  value of COMMITTING to k (= Q^{P_k}, what arm E uses with an
+                                                           oracle); never bootstraps on an unobserved mode
+    bootstrap='masked' r + gamma max_{k' in supp(s')} Q    max restricted to modes with local data frequency >= tau
+    """
+    def __init__(self, norm, state_dim, modes, device, gamma=.99, lr=3e-4, bootstrap='max', table=None, tau=.05):
         self.norm = norm
+        self.bootstrap, self.table, self.tau = bootstrap, table, tau
         self.q1, self.q2 = mlp(state_dim, modes).to(device), mlp(state_dim, modes).to(device)
         self.t1, self.t2 = copy.deepcopy(self.q1), copy.deepcopy(self.q2)
         self.opt = torch.optim.Adam(list(self.q1.parameters()) + list(self.q2.parameters()), lr=lr)
@@ -38,6 +46,14 @@ class HyperQ:
             q1, q2 = self.values(s)
             return torch.min(q1, q2)
 
+    def support_mask(self, s):
+        """(N, modes) bool: modes with local data frequency >= tau at s (position grid)."""
+        p_lower = torch.as_tensor(self.table.p_lower[self.table.cell(s.detach().cpu().numpy())], device=s.device, dtype=torch.float32)
+        alpha = torch.stack([1 - p_lower, p_lower], -1)
+        mask = alpha >= self.tau
+        mask.scatter_(1, alpha.argmax(-1, keepdim=True), True)
+        return mask
+
     def update(self, b):
         mask = b['mode'] >= 0
         if not mask.any():
@@ -45,7 +61,13 @@ class HyperQ:
         s, k, r, s2, done = b['s'][mask], b['mode'][mask].long(), b['r'][mask], b['s2'][mask], b['done'][mask]
         with torch.no_grad():
             n1, n2 = self.values(s2, target=True)
-            nxt = torch.min(n1, n2).max(-1).values
+            nq = torch.min(n1, n2)
+            if self.bootstrap == 'sarsa':
+                nxt = nq.gather(1, k[:, None]).squeeze(1)
+            elif self.bootstrap == 'masked':
+                nxt = nq.masked_fill(~self.support_mask(s2), -1e9).max(-1).values
+            else:
+                nxt = nq.max(-1).values
             target = r + self.gamma * (~done).float() * nxt
         q1, q2 = self.values(s)
         q1k, q2k = q1.gather(1, k[:, None]).squeeze(1), q2.gather(1, k[:, None]).squeeze(1)
@@ -55,7 +77,11 @@ class HyperQ:
         return dict(hyper_loss=float(loss.detach()), hyper_q=float(q1k.mean().detach()))
 
     def greedy(self, s_np):
-        return self.q_min(torch.as_tensor(s_np, device=self.device)).argmax(-1).cpu().numpy()
+        s = torch.as_tensor(s_np, device=self.device)
+        q = self.q_min(s)
+        if self.bootstrap == 'masked':
+            q = q.masked_fill(~self.support_mask(s), -1e9)
+        return q.argmax(-1).cpu().numpy()
 
 
 def sticky_mode_policy(env, hyper, beta, switch_rule, epsilon, noise, random_modes=False):
