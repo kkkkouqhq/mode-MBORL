@@ -141,6 +141,28 @@ done; done
 # 另：重新跑一次 train_model（代码已加"模式排序保真度"诊断，不用重训也行：加 --steps 0 不支持，直接重训 20k 步几分钟）
 ```
 
+第四批（2026-10-20，第三批结果之后）：第三批证明只看真实数据的 hyper-Q 用 `max` 自举是坏选择器（hier −50，低于任一风格），
+原因是对状态上未观测到的模式做 max → 高估（经典离线外推）。改成 `sarsa` 自举（Q_H(s,k) = 提交到 k 的价值 = Q^{P_k}，即 E 用
+oracle 算的那个量；本地 30k 步 hier 从 −98/−181 变成 85/83）或 `masked`（max 只在局部有数据的模式上取；80/86）。
+
+```bash
+# 学到的 LOM 基线（无合成数据）+ 学到的 E（选择器只看真实数据，模型只组合）± support，两种自举，两个视野
+for bs in sarsa masked; do
+  for H in 5 20; do OUT=$MBORL_DATA_ROOT/mode-dyna/phase2$([ $H = 5 ] && echo -h5); for s in 0 1 2 3 4; do
+    CUDA_VISIBLE_DEVICES=0 nohup python -m experiments.mode_dyna.run_phase1 \
+        --data $MBORL_DATA_ROOT/mode-dyna/fork_k3/data.npz --output $OUT --horizon $H --hyper-bootstrap $bs \
+        --model $MBORL_DATA_ROOT/mode-dyna/fork_k3/model.pt --arms M1real-fork M1real-b1 --penalty support --penalty-coef 1 \
+        --seeds $s --device cuda > $OUT/log_real_sup_${bs}_seed$s.txt 2>&1 &
+  done; done
+  for s in 0 1 2 3 4; do
+    CUDA_VISIBLE_DEVICES=0 nohup python -m experiments.mode_dyna.run_phase1 \
+        --data $MBORL_DATA_ROOT/mode-dyna/fork_k3/data.npz --output $MBORL_DATA_ROOT/mode-dyna/phase2 --hyper-bootstrap $bs \
+        --arms lomq --learners iql --seeds $s --device cuda > $MBORL_DATA_ROOT/mode-dyna/phase2/log_lomq_${bs}_seed$s.txt 2>&1 &
+  done
+done
+# 目录名带 ~sarsa / ~masked 后缀；lomq 的 hier 列就是"学到的 LOM"的部署分数
+```
+
 新增列（只在 `--model` 下有值）：`err@5 / err@20` 把合成动作序列在真实模拟器里从同一起点重放后的状态误差
 （归一化范数）；`trueColl` 真实模拟器在这些序列上会撞墙的比例（数据里没有撞墙样本，模型学不到墙，
 这是最主要的模型误差来源）；`rGap` 合成每步奖励 − 真实每步奖励（正 = 模型乐观，已扣除到达奖励；带惩罚时为负）；`unc` / `sup` 合成转移的平均分歧 / 平均数据占有率。

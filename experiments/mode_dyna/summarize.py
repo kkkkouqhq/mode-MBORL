@@ -11,7 +11,7 @@ from pathlib import Path
 
 import numpy as np
 
-ORDER = ['A', 'bc10', 'bc50', 'lom', 'C', 'D', 'E', 'M1r-b0', 'M1r-b0.5', 'M1r-b1', 'M1r-fork', 'M1-b0', 'M1-b0.1', 'M1-b0.5', 'M1-b1', 'M1-fork', 'M1real-b0', 'M1real-b1', 'M1real-fork', 'B']
+ORDER = ['A', 'bc10', 'bc50', 'lom', 'lomq', 'C', 'D', 'E', 'M1r-b0', 'M1r-b0.5', 'M1r-b1', 'M1r-fork', 'M1-b0', 'M1-b0.1', 'M1-b0.5', 'M1-b1', 'M1-fork', 'M1real-b0', 'M1real-b1', 'M1real-fork', 'B']
 
 
 def ci(values, rng, n=2000):
@@ -33,7 +33,7 @@ def main():
         rows.setdefault((r['arm'], r['learner']), []).append(r)
     if not rows:
         raise SystemExit(f'no runs under {args.output}')
-    keys = sorted(rows, key=lambda k: (ORDER.index(k[0].split('+')[0]) if k[0].split('+')[0] in ORDER else 99, k[0], k[1]))
+    keys = sorted(rows, key=lambda k: (ORDER.index(k[0].split('+')[0].split('~')[0]) if k[0].split('+')[0].split('~')[0] in ORDER else 99, k[0], k[1]))
     print(f"{'arm':<14} {'learner':<7} {'seeds':>5} {'score':>7} {'CI95':>17} {'return':>7} {'reach':>6} {'coll':>5} | "
           f"{'hier':>7} | {'syn.coll':>8} {'switch':>7} {'ood_p90':>8} {'goal':>6} | {'err@5':>6} {'err@20':>6} {'trueColl':>8} {'rGap':>6} {'unc':>5} {'sup':>5}")
     for arm, learner in keys:
