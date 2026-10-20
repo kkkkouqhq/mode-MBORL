@@ -6,6 +6,7 @@ Arms (phase1-design.md section 5):
   lom      oracle-LOM: imitate, at each state, the data actions of the style with higher oracle Q^{P_k}(s)
   B        learner's actor rolls in the true env (perfect-model MOPO; refreshing buffer)   -- ceiling
   C / D / E     mixture per step / committed / oracle-selected committed (fixed buffer)
+  M1-n<n>                re-decide the mode every n steps (fixed-length macro-action; model prediction = execution)
   M1-b<beta> / M1-fork   hyper-Q mode-level on-policy rollouts with stickiness beta (refreshing buffer);
                          M1-fork = beta 1 but re-drawing only in fork regions
   M1r-b<beta> / M1r-fork mode drawn UNIFORMLY at random (no hyper-Q): structured exploration without selection
@@ -87,6 +88,8 @@ def parse_m1(arm):
     rest = arm.split('-', 1)[1]
     if rest == 'fork':
         return dict(beta=1., switch_rule='fork', random_modes=random_modes)
+    if rest.startswith('n'):                     # M1-n5: re-decide every 5 steps (fixed-length macro-action)
+        return dict(beta=1., switch_rule=f'every{int(rest[1:])}', random_modes=random_modes)
     return dict(beta=float(rest[1:]), switch_rule='any', random_modes=random_modes)
 
 
