@@ -160,7 +160,17 @@ for bs in sarsa masked; do
         --arms lomq --learners iql --seeds $s --device cuda > $MBORL_DATA_ROOT/mode-dyna/phase2/log_lomq_${bs}_seed$s.txt 2>&1 &
   done
 done
+# 选择器能不能看模型数据（MAC 允许）？同样的自举修正下直接对比：M1-fork（真实+模型数据）vs M1real-fork（只真实）
+for bs in sarsa masked; do for H in 5 20; do OUT=$MBORL_DATA_ROOT/mode-dyna/phase2$([ $H = 5 ] && echo -h5); for s in 0 1 2 3 4; do
+  CUDA_VISIBLE_DEVICES=0 nohup python -m experiments.mode_dyna.run_phase1 \
+      --data $MBORL_DATA_ROOT/mode-dyna/fork_k3/data.npz --output $OUT --horizon $H --hyper-bootstrap $bs \
+      --model $MBORL_DATA_ROOT/mode-dyna/fork_k3/model.pt --arms M1-fork --penalty support --penalty-coef 1 \
+      --seeds $s --device cuda > $OUT/log_m1_sup_${bs}_seed$s.txt 2>&1 &
+done; done; done
 # 目录名带 ~sarsa / ~masked 后缀；lomq 的 hier 列就是"学到的 LOM"的部署分数
+# 模式排序保真度（train_model 新版同时报告"回报差"与"前进距离差"）与模式块模型对比：
+python -m experiments.mode_dyna.chunk_model --data $MBORL_DATA_ROOT/mode-dyna/fork_k3/data.npz \
+    --model $MBORL_DATA_ROOT/mode-dyna/fork_k3/model.pt --chunk 5 20 --device cuda
 ```
 
 新增列（只在 `--model` 下有值）：`err@5 / err@20` 把合成动作序列在真实模拟器里从同一起点重放后的状态误差

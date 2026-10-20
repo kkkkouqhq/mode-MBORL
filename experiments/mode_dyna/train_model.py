@@ -80,17 +80,18 @@ def rollout_error_by_arm(model, env, data, rng, horizons=(5, 20), n_starts=2000)
 
 
 def mode_ranking_fidelity(model, env, data, rng, horizon=20, n_states=512, repeats=8, gamma=.99, noise=.3):
-    """Can the model tell WHICH mode is better? At decision states, roll each style for `horizon` steps
-    in the model and in the true env; compare the h-step return gap Q_up - Q_down (sign agreement and
-    correlation). A model can execute a mode accurately and still be useless for choosing one if the
-    mode-relevant dynamics (here: mud slowdown) is what it gets wrong."""
+    """Can the model tell WHICH mode is better? At decision states, roll each style for `horizon` steps in the
+    model and in the true env and compare the up-minus-down gap of (a) the n-step return and (b) the n-step
+    forward progress x_{t+n} - x_t. With a constant -1 step reward the return gap is ~0 unless the goal is
+    reached inside the window, so (a) is uninformative for small horizons; (b) is the mode-relevant quantity
+    (time lost in mud) that a value function turns into time-to-goal."""
     X = data['observations']
     pool = np.flatnonzero(env.in_fork(X[:, 0]))
     s0 = X[rng.choice(pool, min(n_states, len(pool)), replace=False)].astype(np.float32)
     rep = np.repeat(s0, repeats, 0)
     gaps = {}
     for name, sim in (('true', env), ('model', model)):
-        q = []
+        q, prog = [], []
         for pid in (0, 1):
             pol = policy_from_choice(env, make_choice(pid, len(rep), env.k, rng), noise)
             st, ret, alive, disc = rep.copy(), np.zeros(len(rep)), np.ones(len(rep), bool), 1.
@@ -101,14 +102,17 @@ def mode_ranking_fidelity(model, env, data, rng, horizon=20, n_states=512, repea
                 st = np.where(alive[:, None], nxt, st)
                 disc *= gamma
             q.append(ret.reshape(len(s0), repeats).mean(1))
-        gaps[name] = q[0] - q[1]
-    t, m = gaps['true'], gaps['model']
-    nonzero = np.abs(t) > .5                                # ignore states where the true gap is ~0 (sign is noise)
-    decisive = np.abs(t) > np.quantile(np.abs(t), .75)       # states where the choice matters most in truth
-    agree = lambda mask: float((np.sign(t[mask]) == np.sign(m[mask])).mean()) if mask.any() else float('nan')
-    return dict(sign_agreement=agree(nonzero), sign_agreement_decisive=agree(decisive), nonzero_fraction=float(nonzero.mean()),
-                gap_correlation=float(np.corrcoef(t, m)[0, 1]), true_gap_sd=float(t.std()), model_gap_sd=float(m.std()),
-                horizon=horizon)
+            prog.append((st[:, 0] - rep[:, 0]).reshape(len(s0), repeats).mean(1))
+        gaps[name] = (q[0] - q[1], prog[0] - prog[1])
+
+    def fid(t, m, thresh):
+        nz = np.abs(t) > thresh
+        top = np.abs(t) > np.quantile(np.abs(t), .75)
+        agree = lambda mask: float((np.sign(t[mask]) == np.sign(m[mask])).mean()) if mask.any() else float('nan')
+        return dict(sign_agreement=agree(nz), sign_agreement_decisive=agree(top), nonzero_fraction=float(nz.mean()),
+                    gap_correlation=float(np.corrcoef(t, m)[0, 1]), true_gap_sd=float(t.std()), model_gap_sd=float(m.std()))
+    tr, tp = gaps['true']; mr, mp = gaps['model']
+    return dict(horizon=horizon, return_gap=fid(tr, mr, .5), progress_gap=fid(tp, mp, .25 * tp.std()))
 
 
 def main():
@@ -147,8 +151,11 @@ def main():
               f"{(f'{sw:7.3f}' if sw is not None and sw == sw else f'{chr(45):>7}')}")
     print('\nmode-ranking fidelity (does the model agree with the true env on WHICH style is better from a decision state?):')
     for h, f in info['mode_ranking_fidelity'].items():
-        print(f"  h={h}: sign agreement {f['sign_agreement']:.2f} on {f['nonzero_fraction']:.0%} states with |true gap|>0.5 (top-quartile gaps {f['sign_agreement_decisive']:.2f}), "
-              f"gap corr {f['gap_correlation']:.2f}, true gap sd {f['true_gap_sd']:.2f} vs model gap sd {f['model_gap_sd']:.2f}  [0.5 = coin flip]")
+        for what in ('return_gap', 'progress_gap'):
+            g = f[what]
+            print(f"  h={h} {what:>12}: sign agreement {g['sign_agreement']:.2f} on {g['nonzero_fraction']:.0%} non-trivial states "
+                  f"(top-quartile {g['sign_agreement_decisive']:.2f}), corr {g['gap_correlation']:.2f}, true sd {g['true_gap_sd']:.3f} vs model sd {g['model_gap_sd']:.3f}")
+    print('  (return gap is ~0 away from the goal under a constant step reward; the progress gap is the mode-relevant quantity)')
     print(f'saved {args.output}')
 
 
