@@ -84,12 +84,16 @@ class HyperQ:
         return q.argmax(-1).cpu().numpy()
 
 
-def sticky_mode_policy(env, hyper, beta, switch_rule, epsilon, noise, random_modes=False):
+def sticky_mode_policy(env, hyper, beta, switch_rule, epsilon, noise, random_modes=False, table=None, tau=.05):
     """Returns act_fn(states, t, rng) -> (actions, modes) for _collect / evaluation.
 
     The mode memory is held in a closure and re-initialised on t == 0, so one act_fn serves one batch.
+    switch_rule: 'any' (every step, prob beta) | 'fork' (open regions only) | 'every<n>' (fixed interval) |
+    'data' (DATA-DEFINED termination: only where the local minority-mode weight in the dataset >= tau,
+    i.e. where the behaviour data itself disagrees). act.stats counts decision opportunities and switches.
     """
     state = {}
+    stats = dict(steps=0, decisions=0, switches=0)
 
     def choose(s, rng):
         if random_modes:
@@ -111,22 +115,32 @@ def sticky_mode_policy(env, hyper, beta, switch_rule, epsilon, noise, random_mod
                 redraw = rng.uniform(size=len(s)) < beta
                 if switch_rule == 'fork':
                     redraw &= env.in_fork(s[:, 0])
+                elif switch_rule == 'data':
+                    p_lower = table.p_lower[table.cell(s)]
+                    redraw &= np.minimum(p_lower, 1 - p_lower) >= tau
+            stats['steps'] += len(s)
+            stats['decisions'] += int(redraw.sum())
             if redraw.any():
-                state['mode'] = np.where(redraw, choose(s, rng), state['mode'])
+                new = np.where(redraw, choose(s, rng), state['mode'])
+                stats['switches'] += int((new != state['mode']).sum())
+                state['mode'] = new
         return style_actions(env, s, state['mode'], noise, rng), state['mode'].copy()
 
+    act.stats = stats
     return act
 
 
 def generate_hyper(env, data, hyper, n_starts, h, rng, *, beta, switch_rule, epsilon=.1, noise=.3, random_modes=False,
-                   sim=None, penalty='none', lam=0., support=None):
+                   sim=None, penalty='none', lam=0., support=None, table=None, tau=.05):
     idx = rng.choice(len(data['observations']), n_starts, replace=False)
     s0 = data['observations'][idx].astype(np.float32)
-    return _collect(env, s0, sticky_mode_policy(env, hyper, beta, switch_rule, epsilon, noise, random_modes), h, rng,
+    return _collect(env, s0, sticky_mode_policy(env, hyper, beta, switch_rule, epsilon, noise, random_modes, table, tau), h, rng,
                     sim=sim, penalty=penalty, lam=lam, support=support)
 
 
-def hierarchical_policy(env, hyper, beta, switch_rule):
-    """Deployment: greedy sticky mode choice over the oracle (noise-free) styles."""
-    act = sticky_mode_policy(env, hyper, beta, switch_rule, epsilon=0., noise=0.)
-    return lambda s, t, rng: act(s, t, rng)[0]
+def hierarchical_policy(env, hyper, beta, switch_rule, table=None, tau=.05):
+    """Deployment: greedy sticky mode choice over the oracle (noise-free) styles. `.stats` counts decisions."""
+    act = sticky_mode_policy(env, hyper, beta, switch_rule, epsilon=0., noise=0., table=table, tau=tau)
+    pol = lambda s, t, rng: act(s, t, rng)[0]
+    pol.stats = act.stats
+    return pol

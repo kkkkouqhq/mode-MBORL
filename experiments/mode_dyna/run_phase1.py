@@ -7,6 +7,7 @@ Arms (phase1-design.md section 5):
   B        learner's actor rolls in the true env (perfect-model MOPO; refreshing buffer)   -- ceiling
   C / D / E     mixture per step / committed / oracle-selected committed (fixed buffer)
   M1-n<n>                re-decide the mode every n steps (fixed-length macro-action; model prediction = execution)
+  M1-data[<tau>]         re-decide only where the dataset itself is bimodal (local minority-mode weight >= tau; default 0.05)
   M1-b<beta> / M1-fork   hyper-Q mode-level on-policy rollouts with stickiness beta (refreshing buffer);
                          M1-fork = beta 1 but re-drawing only in fork regions
   M1r-b<beta> / M1r-fork mode drawn UNIFORMLY at random (no hyper-Q): structured exploration without selection
@@ -90,6 +91,8 @@ def parse_m1(arm):
         return dict(beta=1., switch_rule='fork', random_modes=random_modes)
     if rest.startswith('n'):                     # M1-n5: re-decide every 5 steps (fixed-length macro-action)
         return dict(beta=1., switch_rule=f'every{int(rest[1:])}', random_modes=random_modes)
+    if rest.startswith('data'):                  # M1-data / M1-data0.1: re-decide only where the data is bimodal (minority >= tau)
+        return dict(beta=1., switch_rule='data', random_modes=random_modes, tau=float(rest[4:]) if len(rest) > 4 else .05)
     return dict(beta=float(rest[1:]), switch_rule='any', random_modes=random_modes)
 
 
@@ -138,7 +141,7 @@ def run_one(arm, learner_name, seed, env, data, meta, args, device, lom_mask, si
             batch = generate('B', env, data, chunk_starts, h, rng, noise=noise,
                              actor_policy=torch_policy(learner, device, noise=args.actor_noise, rng_torch=g), **simkw)
         else:
-            batch = generate_hyper(env, data, hyper, chunk_starts, h, rng, noise=noise, epsilon=args.m1_epsilon, **m1, **simkw)
+            batch = generate_hyper(env, data, hyper, chunk_starts, h, rng, noise=noise, epsilon=args.m1_epsilon, table=table, **m1, **simkw)
         buffer.add_synthetic(batch)
         diag = diagnostics(env, batch, data_positions, replay=replay)
 
@@ -159,15 +162,18 @@ def run_one(arm, learner_name, seed, env, data, meta, args, device, lom_mask, si
             row = dict(step=step, seconds=time.perf_counter() - started, **{k: v for k, v in info.items() if v == v},
                        **evaluate(env, torch_policy(learner, device), rng, args.eval_episodes, meta))
             if hyper is not None and not m1['random_modes']:
-                hier = evaluate(env, hierarchical_policy(env, hyper, m1['beta'], m1['switch_rule']), rng, args.eval_episodes, meta)
+                hpol = hierarchical_policy(env, hyper, m1['beta'], m1['switch_rule'], table=table, tau=m1.get('tau', .05))
+                hier = evaluate(env, hpol, rng, args.eval_episodes, meta)
                 row.update({f'hier_{k}': v for k, v in hier.items()})
+                row['hier_decisions_per_episode'] = hpol.stats['decisions'] / args.eval_episodes
+                row['hier_switches_per_episode'] = hpol.stats['switches'] / args.eval_episodes
             curve.append(row)
             print(f'  {arm:8s} {learner_name:6s} seed {seed} step {step:7d}: score {row["normalized"]:6.1f} '
                   f'(ret {row["ret"]:6.1f}, reach {row["reach"]:.2f})' + (f'  hier {row["hier_normalized"]:6.1f}' if 'hier_normalized' in row else ''), flush=True)
     last = curve[-3:]
     final = {k: float(np.mean([r[k] for r in last])) for k in ('normalized', 'ret', 'reach', 'collisions')}
     if hyper is not None and 'hier_normalized' in last[-1]:
-        final.update({f'hier_{k}': float(np.mean([r[f'hier_{k}'] for r in last])) for k in ('normalized', 'ret')})
+        final.update({f'hier_{k}': float(np.mean([r[f'hier_{k}'] for r in last])) for k in ('normalized', 'ret', 'decisions_per_episode', 'switches_per_episode')})
     return dict(arm=arm, learner=learner_name, seed=seed, horizon=h, steps=args.steps, synthetic_fraction=frac, m1_epsilon=args.m1_epsilon,
                 model=args.model, penalty=simkw['penalty'], penalty_coef=args.penalty_coef if sim is not None else 0.,
                 hyper_bootstrap=args.hyper_bootstrap,
