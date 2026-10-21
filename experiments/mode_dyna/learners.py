@@ -106,7 +106,9 @@ class TD3BC:
         self.gamma, self.alpha, self.policy_noise, self.noise_clip, self.delay = gamma, alpha, policy_noise, noise_clip, delay
         self.it = 0
 
-    def update(self, b, g):
+    def update(self, b, g, b_actor=None):
+        """`b` feeds the critic; `b_actor` (default: b) feeds the actor. Lets a study route synthetic data to one module only."""
+        b_actor = b if b_actor is None else b_actor
         with torch.no_grad():
             noise = (torch.randn(b['a'].shape, device=b['a'].device, generator=g) * self.policy_noise).clamp(-self.noise_clip, self.noise_clip)
             a2 = (self.actor_t(b['s2']) + noise).clamp(-1, 1)
@@ -118,10 +120,10 @@ class TD3BC:
         info = dict(critic_loss=float(loss_c.detach()), q=float(q1.mean().detach()))
         self.it += 1
         if self.it % self.delay == 0:
-            pi = self.actor(b['s'])
-            q = self.critic(b['s'], pi)[0]
+            pi = self.actor(b_actor['s'])
+            q = self.critic(b_actor['s'], pi)[0]
             lam = self.alpha / q.abs().mean().detach().clamp_min(1e-6)
-            loss_a = -lam * q.mean() + F.mse_loss(pi, b['a'])
+            loss_a = -lam * q.mean() + F.mse_loss(pi, b_actor['a'])
             self.opt_a.zero_grad(); loss_a.backward(); self.opt_a.step()
             polyak(self.actor_t, self.actor); polyak(self.critic_t, self.critic)
             info["actor_loss"] = float(loss_a.detach())
@@ -147,7 +149,9 @@ class IQL:
         self.opt_v = torch.optim.Adam(self.value.parameters(), lr=lr)
         self.gamma, self.expectile, self.beta, self.max_weight = gamma, expectile, beta, max_weight
 
-    def update(self, b, g):
+    def update(self, b, g, b_actor=None):
+        """`b` feeds Q and V; `b_actor` (default: b) feeds the advantage-weighted actor regression."""
+        b_actor = b if b_actor is None else b_actor
         with torch.no_grad():
             q_t = torch.min(*self.critic_t(b['s'], b['a']))
             v2 = self.value(b['s2'])
@@ -160,9 +164,13 @@ class IQL:
         loss_c = F.mse_loss(q1, target) + F.mse_loss(q2, target)
         self.opt_c.zero_grad(); loss_c.backward(); self.opt_c.step()
         with torch.no_grad():
-            w = torch.exp(self.beta * (q_t - v)).clamp(max=self.max_weight)
-        pi = self.actor(b['s'])
-        loss_a = (w * ((pi - b['a']) ** 2).sum(-1)).mean()
+            if b_actor is b:
+                adv = q_t - v
+            else:
+                adv = torch.min(*self.critic_t(b_actor['s'], b_actor['a'])) - self.value(b_actor['s'])
+            w = torch.exp(self.beta * adv).clamp(max=self.max_weight)
+        pi = self.actor(b_actor['s'])
+        loss_a = (w * ((pi - b_actor['a']) ** 2).sum(-1)).mean()
         self.opt_a.zero_grad(); loss_a.backward(); self.opt_a.step()
         polyak(self.critic_t, self.critic)
         return dict(critic_loss=float(loss_c.detach()), value_loss=float(loss_v.detach()), actor_loss=float(loss_a.detach()), q=float(q1.mean().detach()))
@@ -182,7 +190,8 @@ class BC:
         self.actor = Actor(norm, state_dim, action_dim).to(device)
         self.opt_a = torch.optim.Adam(self.actor.parameters(), lr=lr)
 
-    def update(self, b, g):
+    def update(self, b, g, b_actor=None):
+        b = b if b_actor is None else b_actor
         loss = F.mse_loss(self.actor(b['s']), b['a'])
         self.opt_a.zero_grad(); loss.backward(); self.opt_a.step()
         return dict(actor_loss=float(loss.detach()))
