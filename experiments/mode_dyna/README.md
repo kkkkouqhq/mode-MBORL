@@ -208,22 +208,22 @@ CUDA_VISIBLE_DEVICES=0 python -m experiments.mode_dyna.make_pool \
 # 2. 模块使用对照 + 子集消融 + 真实重采样对照（同一池、同一训练步数、同一批次构成；每个配置 2 学习器 x 5 seeds）
 P=$MBORL_DATA_ROOT/mode-dyna/fork_k3/pool_h5.npz; D=$MBORL_DATA_ROOT/mode-dyna/fork_k3/data.npz; OUT=$MBORL_DATA_ROOT/mode-dyna/pool-study
 mkdir -p $OUT
-run() { CUDA_VISIBLE_DEVICES=0 nohup python -m experiments.mode_dyna.pool_study --data $D --pool $P --output $OUT --device cuda "$@" > $OUT/log_$(echo "$@" | tr ' -' '__').txt 2>&1 & }
-run --use none
-run --use both   --subset all
-run --use value  --subset all
-run --use policy --subset all
-run --use both   --subset all --shadow            # 状态匹配的真实重采样：只改权重，无模型内容
-run --use both   --subset decision                 # 只保留从决策状态出发的 rollout
-run --use both   --subset nondecision
-run --use both   --subset cross                    # 只保留执行非主导模式的转移
-run --use both   --subset same
-run --use both   --subset cross_decision        # 决策状态上的反事实分支
-run --use both   --subset cross_nondecision     # 通道内执行另一模式（真实环境里会撞墙，模型不知道）
-run --use both   --subset first2                   # 只保留每条 rollout 的前 2 步
-run --use both   --subset rest2
-run --use both   --subset highsup
-run --use both   --subset lowsup
+pstudy() { CUDA_VISIBLE_DEVICES=0 nohup python -m experiments.mode_dyna.pool_study --data $D --pool $P --output $OUT --device cuda "$@" > $OUT/log_$(echo "$@" | tr ' -' '__').txt 2>&1 & }
+pstudy --use none
+pstudy --use both   --subset all
+pstudy --use value  --subset all
+pstudy --use policy --subset all
+pstudy --use both   --subset all --shadow            # 状态匹配的真实重采样：只改权重，无模型内容
+pstudy --use both   --subset decision                 # 只保留从决策状态出发的 rollout
+pstudy --use both   --subset nondecision
+pstudy --use both   --subset cross                    # 只保留执行非主导模式的转移
+pstudy --use both   --subset same
+pstudy --use both   --subset cross_decision        # 决策状态上的反事实分支
+pstudy --use both   --subset cross_nondecision     # 通道内执行另一模式（真实环境里会撞墙，模型不知道）
+pstudy --use both   --subset first2                   # 只保留每条 rollout 的前 2 步
+pstudy --use both   --subset rest2
+pstudy --use both   --subset highsup
+pstudy --use both   --subset lowsup
 # 汇总（配对差以 pool-none 为参照）
 python -m experiments.mode_dyna.summarize --output $OUT --paired-ref pool-none | tee $OUT/summary.txt
 ```
