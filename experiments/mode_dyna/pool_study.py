@@ -6,7 +6,8 @@
                policy        Q/V see real only, actor sees real+synthetic   (diagnostic; critic may be unreliable there)
                both          both modules see real+synthetic                (the original recipe)
   --subset   which synthetic transitions are kept (the rest are deleted; batch composition unchanged)
-               all | decision | nondecision | cross | same | lowsup | highsup | first<k> (t < k) | rest<k> (t >= k)
+               all | decision | nondecision | cross | same | cross_decision | cross_nondecision | lowsup | highsup |
+               first<k> (t < k) | rest<k> (t >= k)
   --shadow   replace every synthetic transition by its nearest REAL transition (state-matched real resampling control):
              same extra sampling weight on the same regions, no model content
 
@@ -49,6 +50,10 @@ def subset_mask(pool, name):
         return pool['cross_mode']
     if name == 'same':
         return ~pool['cross_mode']
+    if name == 'cross_decision':
+        return pool['cross_mode'] & pool['start_decision']
+    if name == 'cross_nondecision':
+        return pool['cross_mode'] & ~pool['start_decision']
     if name in ('lowsup', 'highsup'):
         med = np.median(pool['sup'])
         return pool['sup'] < med if name == 'lowsup' else pool['sup'] >= med

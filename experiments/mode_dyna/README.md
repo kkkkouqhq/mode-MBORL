@@ -218,6 +218,8 @@ run --use both   --subset decision                 # 只保留从决策状态出
 run --use both   --subset nondecision
 run --use both   --subset cross                    # 只保留执行非主导模式的转移
 run --use both   --subset same
+run --use both   --subset cross_decision        # 决策状态上的反事实分支
+run --use both   --subset cross_nondecision     # 通道内执行另一模式（真实环境里会撞墙，模型不知道）
 run --use both   --subset first2                   # 只保留每条 rollout 的前 2 步
 run --use both   --subset rest2
 run --use both   --subset highsup
