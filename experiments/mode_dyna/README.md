@@ -173,6 +173,20 @@ python -m experiments.mode_dyna.chunk_model --data $MBORL_DATA_ROOT/mode-dyna/fo
     --model $MBORL_DATA_ROOT/mode-dyna/fork_k3/model.pt --chunk 5 20 --device cuda
 ```
 
+第五批（2026-10-21）：**真实动力学下比较决策时机规则**——数据定义终止（只在数据集本身双峰的位置重选，τ∈{0.05,0.1,0.2}）
+vs 每步（b1）/ 固定 5 步（n5）/ 几何岔路口（fork），与 phase1-controls 同设置（ε=0、max 自举），同时报告每 episode 决策次数与切换次数：
+
+```bash
+for s in 0 1 2 3 4; do
+  CUDA_VISIBLE_DEVICES=0 nohup python -m experiments.mode_dyna.run_phase1 \
+      --data $MBORL_DATA_ROOT/mode-dyna/fork_k3/data.npz --output $MBORL_DATA_ROOT/mode-dyna/phase1-controls \
+      --arms M1-data0.05 M1-data0.1 M1-data0.2 --m1-epsilon 0 --learners iql --seeds $s --device cuda \
+      > $MBORL_DATA_ROOT/mode-dyna/phase1-controls/log_data_seed$s.txt 2>&1 &
+done
+python -m experiments.mode_dyna.summarize --output $MBORL_DATA_ROOT/mode-dyna/phase1-controls --paired-ref M1-b1
+# `--paired-ref <臂>` 打印同 seed 配对差及 CI；末尾表给出各分层策略每 episode 的决策次数 / 切换次数
+```
+
 新增列（只在 `--model` 下有值）：`err@5 / err@20` 把合成动作序列在真实模拟器里从同一起点重放后的状态误差
 （归一化范数）；`trueColl` 真实模拟器在这些序列上会撞墙的比例（数据里没有撞墙样本，模型学不到墙，
 这是最主要的模型误差来源）；`rGap` 合成每步奖励 − 真实每步奖励（正 = 模型乐观，已扣除到达奖励；带惩罚时为负）；`unc` / `sup` 合成转移的平均分歧 / 平均数据占有率。
