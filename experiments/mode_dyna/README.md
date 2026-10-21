@@ -193,3 +193,39 @@ python -m experiments.mode_dyna.summarize --output $MBORL_DATA_ROOT/mode-dyna/ph
 
 判读：M1-b1 对 B 的差距 ≥ 阶段 1 的 20 分 → H1 成立；B 需要惩罚而 M1-b1 不需要 → RQ2′ 第一问成立；
 `+rollout1` 优于 `+step1` → 模式级悲观有依据。阶段 1 的 A / bc50 / lom 不用重跑，直接对照。
+
+## 数据价值研究（2026-10-21 起的主线）：+12 分从哪里来
+
+固定问题：**有限离线覆盖下，怎样生成有用的局部行为分支，并控制它们在价值学习与策略学习中的误差传播？**
+第一步不改任何生成器，只固定一个合成池，改变"数据进入哪个模块 / 保留哪一类转移 / 换成状态匹配的真实数据"。
+
+```bash
+# 1. 固定合成池（选择器 = 真实数据 sarsa hyper-Q，训练一次；模型 h=5；fork 切换；支撑惩罚），带注释与真实影子池
+CUDA_VISIBLE_DEVICES=0 python -m experiments.mode_dyna.make_pool \
+    --data $MBORL_DATA_ROOT/mode-dyna/fork_k3/data.npz --model $MBORL_DATA_ROOT/mode-dyna/fork_k3/model.pt \
+    --output $MBORL_DATA_ROOT/mode-dyna/fork_k3/pool_h5.npz --device cuda
+
+# 2. 模块使用对照 + 子集消融 + 真实重采样对照（同一池、同一训练步数、同一批次构成；每个配置 2 学习器 x 5 seeds）
+P=$MBORL_DATA_ROOT/mode-dyna/fork_k3/pool_h5.npz; D=$MBORL_DATA_ROOT/mode-dyna/fork_k3/data.npz; OUT=$MBORL_DATA_ROOT/mode-dyna/pool-study
+mkdir -p $OUT
+run() { CUDA_VISIBLE_DEVICES=0 nohup python -m experiments.mode_dyna.pool_study --data $D --pool $P --output $OUT --device cuda "$@" > $OUT/log_$(echo "$@" | tr ' -' '__').txt 2>&1 & }
+run --use none
+run --use both   --subset all
+run --use value  --subset all
+run --use policy --subset all
+run --use both   --subset all --shadow            # 状态匹配的真实重采样：只改权重，无模型内容
+run --use both   --subset decision                 # 只保留从决策状态出发的 rollout
+run --use both   --subset nondecision
+run --use both   --subset cross                    # 只保留执行非主导模式的转移
+run --use both   --subset same
+run --use both   --subset first2                   # 只保留每条 rollout 的前 2 步
+run --use both   --subset rest2
+run --use both   --subset highsup
+run --use both   --subset lowsup
+# 汇总（配对差以 pool-none 为参照）
+python -m experiments.mode_dyna.summarize --output $OUT --paired-ref pool-none | tee $OUT/summary.txt
+```
+
+读法：`pool-both-all` 应复现 ≈ +12（IQL）；`value` vs `policy` 回答"数据改善的是价值学习还是策略提取"；
+`shadow` 回答"是否只是样本权重移向这些状态"；子集消融回答"价值集中在哪类转移"（注意子集更小但批次构成相同，
+删除的是多样性不是数量；若 `decision` 或 `cross` 单独就能拿到大部分增益，说明收益集中在少数反事实分支）。
