@@ -81,6 +81,7 @@ def main():
     parser.add_argument('--penalty', default='support', choices=('none', 'support', 'step'))
     parser.add_argument('--penalty-coef', type=float, default=1.)
     parser.add_argument('--tau', type=float, default=.05, help='decision-state threshold for the start_decision flag')
+    parser.add_argument('--random-modes', action='store_true', help='ignore the selector: draw the mode uniformly (branch-coverage pool)')
     args = parser.parse_args()
     data, meta = load_dataset(args.data)
     env = env_from_meta(meta)
@@ -97,7 +98,7 @@ def main():
     for i in range(0, n_starts, per):
         b = generate_hyper(env, data, hyper, min(per, n_starts - i), args.horizon, rng, beta=1., switch_rule=args.switch_rule,
                            epsilon=args.epsilon, noise=meta['noise'], sim=sim, penalty=args.penalty, lam=args.penalty_coef,
-                           support=support, table=table)
+                           support=support, table=table, random_modes=args.random_modes)
         e, tr = replay_errors(env, b)
         errs.append(e); true_rs.append(tr)
         b['rid'] = b['rid'] + i
@@ -134,7 +135,7 @@ def main():
         idx[i:i + 2048] = d.argmin(1).cpu().numpy()
     pool['shadow_idx'] = idx
     summary = dict(transitions=int(len(pool['s'])), rollouts=int(n_starts), horizon=args.horizon, switch_rule=args.switch_rule,
-                   bootstrap=args.bootstrap, penalty=args.penalty, penalty_coef=args.penalty_coef, tau=args.tau,
+                   bootstrap=args.bootstrap, penalty=args.penalty, penalty_coef=args.penalty_coef, tau=args.tau, random_modes=args.random_modes, seed=args.seed,
                    start_decision_fraction=float(pool['start_decision'].mean()), cross_mode_fraction=float(pool['cross_mode'].mean()),
                    mean_support=float(pool['sup'].mean()), mean_replay_err=float(np.nanmean(pool['replay_err'])),
                    goal_rate=float(pool['done'].mean()))
