@@ -165,6 +165,12 @@ def main():
         syn = {k: np.concatenate([q[k] for q in parts]) for k in parts[0]}
         cap = len(parts[0]['s'])                      # ring capacity = one pool's subset
         tag = ('-shadow' if args.shadow else '') + (f'-refresh{args.refresh}x{len(pools)}' if args.refresh else '')
+        # Pool identity goes into the arm name, otherwise runs on different pools collide on the same result directory.
+        stems = [Path(x).stem for x in args.pool]
+        if len(stems) > 1:
+            tag += f'-stream{len(stems)}'
+        elif stems[0] != 'pool_h5':
+            tag += '-' + stems[0].replace('pool_h5_', '')
         arm = f'pool-{args.use}-{args.subset}' + tag
         print(f'{arm}: {kept} / {total} synthetic transitions kept across {len(pools)} pool(s); ring capacity {cap}', flush=True)
     out = Path(args.output)
