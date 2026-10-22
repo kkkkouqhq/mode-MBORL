@@ -250,12 +250,19 @@ pstudy() { gpu=$1; shift; CUDA_VISIBLE_DEVICES=$gpu nohup python -m experiments.
 # (b) 新鲜度：5 个池组成流，每 2000 步刷新 1/10（= 在线配方的刷新节奏，但选择器固定）
 pstudy 0 --pool $PS --refresh 2000 --use both   --subset all
 pstudy 0 --pool $PS --refresh 2000 --use policy --subset all
-# (c) decision 子集的对照：影子（只重加权到决策状态）、同尺寸随机子集、policy-only、两半
+# (c) decision 子集的对照：影子（只重加权到决策状态；近邻替换，状态与动作都变，是近似对照）、同尺寸随机子集、
+#     same_decision（分开"same 本身就好"与"需要两个分支"）
 pstudy 1 --pool $P --use both   --subset decision --shadow
 pstudy 1 --pool $P --use both   --subset random0.14
+pstudy 1 --pool $P --use both   --subset same_decision
 pstudy 1 --pool $P --use policy --subset decision
-pstudy 2 --pool $P --use both   --subset same_decision
-pstudy 2 --pool $P --use policy --subset decision --shadow
+# (e) 模型到底在哪一步起作用（全部 --use policy，actor 只看 (s,a)，advantage 来自真实数据 critic）：
+#     first1&decision = 真实决策状态 + 模式控制器动作，完全不用动力学模型；decision = 含模型生成的后续状态
+pstudy 2 --pool $P  --use policy --subset "first1&decision"          # 选中分支，无模型
+pstudy 2 --pool $PR --use policy --subset "first1&decision"          # 两个分支，无模型
+pstudy 2 --pool $P  --use policy --subset "first2&decision"          # + 1 步模型状态
+pstudy 2 --pool $P  --use policy --subset random0.03                 # first1&decision 的同尺寸随机对照
+pstudy 3 --pool $P  --use policy --subset decision --shadow
 # (d) 分支覆盖池（随机选模式，两个分支都生成）
 pstudy 3 --pool $PR --use both   --subset all
 pstudy 3 --pool $PR --use both   --subset decision
