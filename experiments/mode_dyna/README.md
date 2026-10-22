@@ -231,3 +231,34 @@ python -m experiments.mode_dyna.summarize --output $OUT --paired-ref pool-none |
 读法：`pool-both-all` 应复现 ≈ +12（IQL）；`value` vs `policy` 回答"数据改善的是价值学习还是策略提取"；
 `shadow` 回答"是否只是样本权重移向这些状态"；子集消融回答"价值集中在哪类转移"（注意子集更小但批次构成相同，
 删除的是多样性不是数量；若 `decision` 或 `cross` 单独就能拿到大部分增益，说明收益集中在少数反事实分支）。
+
+### 数据价值研究第二批（2026-10-22，第一批结果之后）
+
+第一批：固定池 `both-all` **没有复现** +12（IQL −3.1）；`decision` 子集 +10.8（5/5）、`policy-only` +7.5（5/5）、`value-only` −10；
+`shadow`（全池）= `both-all`。要分开三件事：新鲜度（在线配方每 2000 步刷新）、重加权（影子池）、模块。
+
+```bash
+D=$MBORL_DATA_ROOT/mode-dyna/fork_k3/data.npz; M=$MBORL_DATA_ROOT/mode-dyna/fork_k3/model.pt; OUT=$MBORL_DATA_ROOT/mode-dyna/pool-study
+# (a) 再生成 4 个不同 seed 的池（同一选择器配方）+ 1 个随机选模式的池（分支覆盖池）
+for s in 1 2 3 4; do CUDA_VISIBLE_DEVICES=0 python -m experiments.mode_dyna.make_pool --data $D --model $M --seed $s \
+    --output $MBORL_DATA_ROOT/mode-dyna/fork_k3/pool_h5_s$s.npz --device cuda; done
+CUDA_VISIBLE_DEVICES=0 python -m experiments.mode_dyna.make_pool --data $D --model $M --seed 9 --random-modes \
+    --output $MBORL_DATA_ROOT/mode-dyna/fork_k3/pool_h5_rand.npz --device cuda
+PS="$MBORL_DATA_ROOT/mode-dyna/fork_k3/pool_h5.npz $MBORL_DATA_ROOT/mode-dyna/fork_k3/pool_h5_s1.npz $MBORL_DATA_ROOT/mode-dyna/fork_k3/pool_h5_s2.npz $MBORL_DATA_ROOT/mode-dyna/fork_k3/pool_h5_s3.npz $MBORL_DATA_ROOT/mode-dyna/fork_k3/pool_h5_s4.npz"
+P=$MBORL_DATA_ROOT/mode-dyna/fork_k3/pool_h5.npz; PR=$MBORL_DATA_ROOT/mode-dyna/fork_k3/pool_h5_rand.npz
+pstudy() { gpu=$1; shift; CUDA_VISIBLE_DEVICES=$gpu nohup python -m experiments.mode_dyna.pool_study --data $D --output $OUT --device cuda "$@" > $OUT/log2_$(echo "$@" | tr ' -/' '___' | tail -c 80).txt 2>&1 & }
+# (b) 新鲜度：5 个池组成流，每 2000 步刷新 1/10（= 在线配方的刷新节奏，但选择器固定）
+pstudy 0 --pool $PS --refresh 2000 --use both   --subset all
+pstudy 0 --pool $PS --refresh 2000 --use policy --subset all
+# (c) decision 子集的对照：影子（只重加权到决策状态）、同尺寸随机子集、policy-only、两半
+pstudy 1 --pool $P --use both   --subset decision --shadow
+pstudy 1 --pool $P --use both   --subset random0.14
+pstudy 1 --pool $P --use policy --subset decision
+pstudy 2 --pool $P --use both   --subset same_decision
+pstudy 2 --pool $P --use policy --subset decision --shadow
+# (d) 分支覆盖池（随机选模式，两个分支都生成）
+pstudy 3 --pool $PR --use both   --subset all
+pstudy 3 --pool $PR --use both   --subset decision
+pstudy 3 --pool $PR --use policy --subset decision
+python -m experiments.mode_dyna.summarize --output $OUT --paired-ref pool-none | tee $OUT/summary2.txt
+```

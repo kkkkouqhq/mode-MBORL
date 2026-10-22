@@ -10,6 +10,11 @@
                first<k> (t < k) | rest<k> (t >= k)
   --shadow   replace every synthetic transition by its nearest REAL transition (state-matched real resampling control):
              same extra sampling weight on the same regions, no model content
+  --pool a b c ... + --refresh K   emulate the online recipe's freshness: the pools are concatenated into a stream;
+             the ring buffer (capacity = one pool) is filled from the stream and every K steps receives the next
+             capacity/10 transitions (wrapping around). Tests whether the original gain needs fresh samples.
+  random<f>  subset: a uniformly random fraction f of the pool (size-matched control for the other subsets)
+  same_decision  decision-start transitions executing the locally dominant mode
 
 Results go to <output>/<arm>/<learner>/seed_<k>.json with arm = pool-<use>-<subset>[-shadow]; summarize.py reads them.
 
@@ -50,6 +55,10 @@ def subset_mask(pool, name):
         return pool['cross_mode']
     if name == 'same':
         return ~pool['cross_mode']
+    if name.startswith('random'):
+        return np.random.default_rng(0).uniform(size=len(t)) < float(name[6:])
+    if name == 'same_decision':
+        return ~pool['cross_mode'] & pool['start_decision']
     if name == 'cross_decision':
         return pool['cross_mode'] & pool['start_decision']
     if name == 'cross_nondecision':
@@ -73,18 +82,27 @@ def synthetic_from_pool(pool, data, mask, shadow):
                 s2=pool['s2'][mask].astype(np.float32), done=pool['done'][mask].astype(bool), mode=pool['mode'][mask].astype(np.int64))
 
 
-def run_one(arm, learner_name, seed, env, data, meta, syn, args, device):
+def run_one(arm, learner_name, seed, env, data, meta, syn, args, device, cap=None):
     rng = np.random.default_rng(seed)
     g = torch.Generator(device=device).manual_seed(seed)
     torch.manual_seed(seed)
     real = real_transitions(data)
-    buffer = Buffer(real, device, synthetic_capacity=len(syn['s']) if syn is not None else 0)
+    cap = cap or (len(syn['s']) if syn is not None else 0)
+    buffer = Buffer(real, device, synthetic_capacity=cap)
+    stream_pos = 0
+    def feed(n):
+        nonlocal stream_pos
+        idx = (stream_pos + np.arange(n)) % len(syn['s'])
+        buffer.add_synthetic({k: v[idx] for k, v in syn.items()})
+        stream_pos = (stream_pos + n) % len(syn['s'])
     if syn is not None:
-        buffer.add_synthetic(syn)
+        feed(cap)
     learner = make_learner(learner_name, data, device)
     frac = args.synthetic_fraction if syn is not None else 0.
     curve, started = [], time.perf_counter()
     for step in range(1, args.steps + 1):
+        if syn is not None and args.refresh and step % args.refresh == 0:
+            feed(max(1, cap // 10))
         if args.use == 'both' or syn is None:
             learner.update(buffer.sample(args.batch_size, frac, g), g)
         elif args.use == 'value':
@@ -99,13 +117,15 @@ def run_one(arm, learner_name, seed, env, data, meta, syn, args, device):
     last = curve[-3:]
     final = {k: float(np.mean([r[k] for r in last])) for k in ('normalized', 'ret', 'reach', 'collisions')}
     return dict(arm=arm, learner=learner_name, seed=seed, steps=args.steps, use=args.use, subset=args.subset, shadow=args.shadow,
-                synthetic_fraction=frac, synthetic_size=int(len(syn['s'])) if syn is not None else 0, final=final, curve=curve)
+                refresh=args.refresh, pools=args.pool, synthetic_fraction=frac, synthetic_capacity=int(cap),
+                stream_size=int(len(syn['s'])) if syn is not None else 0, final=final, curve=curve)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--data', required=True)
-    parser.add_argument('--pool', required=True)
+    parser.add_argument('--pool', nargs='+', required=True, help='one pool, or several to form a refresh stream')
+    parser.add_argument('--refresh', type=int, default=0, help='steps between adding capacity/10 fresh transitions (0 = fixed pool)')
     parser.add_argument('--output', required=True)
     parser.add_argument('--use', default='both', choices=('none', 'value', 'policy', 'both'))
     parser.add_argument('--subset', default='all')
@@ -122,14 +142,22 @@ def main():
     data, meta = load_dataset(args.data)
     env = env_from_meta(meta)
     device = torch.device(args.device)
-    pool, pmeta = load_pool(args.pool)
+    pools = [load_pool(p) for p in args.pool]
+    pmeta = pools[0][1]
+    cap = None
     if args.use == 'none':
         syn, arm = None, 'pool-none'
     else:
-        mask = subset_mask(pool, args.subset)
-        syn = synthetic_from_pool(pool, data, mask, args.shadow)
-        arm = f'pool-{args.use}-{args.subset}' + ('-shadow' if args.shadow else '')
-        print(f'{arm}: {int(mask.sum())} / {len(mask)} synthetic transitions kept', flush=True)
+        parts, kept, total = [], 0, 0
+        for pool, _ in pools:
+            mask = subset_mask(pool, args.subset)
+            parts.append(synthetic_from_pool(pool, data, mask, args.shadow))
+            kept += int(mask.sum()); total += len(mask)
+        syn = {k: np.concatenate([q[k] for q in parts]) for k in parts[0]}
+        cap = len(parts[0]['s'])                      # ring capacity = one pool's subset
+        tag = ('-shadow' if args.shadow else '') + (f'-refresh{args.refresh}x{len(pools)}' if args.refresh else '')
+        arm = f'pool-{args.use}-{args.subset}' + tag
+        print(f'{arm}: {kept} / {total} synthetic transitions kept across {len(pools)} pool(s); ring capacity {cap}', flush=True)
     out = Path(args.output)
     for learner_name in args.learners:
         for seed in args.seeds:
@@ -137,7 +165,7 @@ def main():
             if path.exists():
                 print(f'skip {path}', flush=True)
                 continue
-            res = run_one(arm, learner_name, seed, env, data, meta, syn, args, device)
+            res = run_one(arm, learner_name, seed, env, data, meta, syn, args, device, cap=cap)
             res['pool'] = pmeta
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(json.dumps(res, indent=1))
