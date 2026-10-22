@@ -14,6 +14,7 @@
              the ring buffer (capacity = one pool) is filled from the stream and every K steps receives the next
              capacity/10 transitions (wrapping around). Tests whether the original gain needs fresh samples.
   random<f>  subset: a uniformly random fraction f of the pool (size-matched control for the other subsets)
+  a&b        intersection of subsets; 'first1&decision' + --use policy is MODEL-FREE action augmentation
   same_decision  decision-start transitions executing the locally dominant mode
 
 Results go to <output>/<arm>/<learner>/seed_<k>.json with arm = pool-<use>-<subset>[-shadow]; summarize.py reads them.
@@ -44,6 +45,14 @@ def load_pool(path):
 
 
 def subset_mask(pool, name):
+    """Subset names can be combined with '&', e.g. 'first1&decision' (= model-free action augmentation at decision
+    states: s is a real data state, a comes from the mode controller, and under --use policy the actor never sees
+    the model's r or s')."""
+    if '&' in name:
+        m = np.ones(len(pool['t']), bool)
+        for part in name.split('&'):
+            m &= subset_mask(pool, part)
+        return m
     t = pool['t']
     if name == 'all':
         return np.ones(len(t), bool)
