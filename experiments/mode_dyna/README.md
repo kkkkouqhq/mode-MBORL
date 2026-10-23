@@ -269,3 +269,22 @@ pstudy 3 --pool $PR --use both   --subset decision
 pstudy 3 --pool $PR --use policy --subset decision
 python -m experiments.mode_dyna.summarize --output $OUT --paired-ref pool-none | tee $OUT/summary2.txt
 ```
+
+### 数据价值研究第三批（2026-10-23，第二批结果之后：模型不是必需的，增益 = 决策状态上被选中模式的动作喂给 actor）
+
+```bash
+D=$MBORL_DATA_ROOT/mode-dyna/fork_k3/data.npz; P=$MBORL_DATA_ROOT/mode-dyna/fork_k3/pool_h5.npz; OUT=$MBORL_DATA_ROOT/mode-dyna/pool-study
+pstudy() { gpu=$1; shift; CUDA_VISIBLE_DEVICES=$gpu nohup python -m experiments.mode_dyna.pool_study --data $D --output $OUT --device cuda "$@" > $OUT/log3_$(echo "$@" | tr ' -/&' '____' | tail -c 80).txt 2>&1 & }
+# (f) "只在决策状态"是否必要：同样的无模型动作增强放到全部起点 / 非决策起点
+pstudy 0 --pool $P --use policy --subset first1
+pstudy 0 --pool $P --use policy --subset "first1&nondecision"
+# (g) 与 LOM 式重加权的直接对照：决策状态上、同一被选模式的**真实**动作（不采新动作）
+pstudy 1 --pool $P --use policy --subset "first1&decision" --shadow-mode-match
+# (h) 更锐的 AWR 能否替代：真实数据 + IQL β∈{10,30}
+pstudy 1 --pool $P --use none --iql-beta 10 --learners iql
+pstudy 1 --pool $P --use none --iql-beta 30 --learners iql
+# (i) 增强量：决策状态上每个起点只有 1 个动作样本；把 5 个池的 first1&decision 合并（5 倍样本，不刷新）
+PS="$P $MBORL_DATA_ROOT/mode-dyna/fork_k3/pool_h5_s1.npz $MBORL_DATA_ROOT/mode-dyna/fork_k3/pool_h5_s2.npz $MBORL_DATA_ROOT/mode-dyna/fork_k3/pool_h5_s3.npz $MBORL_DATA_ROOT/mode-dyna/fork_k3/pool_h5_s4.npz"
+pstudy 2 --pool $PS --use policy --subset "first1&decision"            # 目录名带 -stream5（这里不刷新，只是 5 倍池）
+python -m experiments.mode_dyna.summarize --output $OUT --paired-ref pool-none | tee $OUT/summary3.txt
+```

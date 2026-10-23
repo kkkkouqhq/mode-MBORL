@@ -10,6 +10,9 @@
                first<k> (t < k) | rest<k> (t >= k)
   --shadow   replace every synthetic transition by its nearest REAL transition (state-matched real resampling control):
              same extra sampling weight on the same regions, no model content
+  --shadow-mode-match   like --shadow but the nearest real transition must carry the SAME mode label as the synthetic
+             one: LOM-style reweighting of real data toward the selected mode (no fresh controller samples)
+  --iql-beta b   IQL inverse temperature (default 3): a sharper-AWR control for the real-only baseline
   --pool a b c ... + --refresh K   emulate the online recipe's freshness: the pools are concatenated into a stream;
              the ring buffer (capacity = one pool) is filled from the stream and every K steps receives the next
              capacity/10 transitions (wrapping around). Tests whether the original gain needs fresh samples.
@@ -82,9 +85,27 @@ def subset_mask(pool, name):
     raise ValueError(name)
 
 
-def synthetic_from_pool(pool, data, mask, shadow):
+def mode_matched_shadow(pool, data, mask, device, chunk=1024):
+    """Nearest real transition (same mud layout, same mode label) for every masked synthetic transition."""
+    X = data['observations']
+    scale = X[:, :4].std(0) + 1e-6
+    Xn = torch.as_tensor(X[:, :4] / scale, device=device)
+    bits = torch.as_tensor(X[:, 4:], device=device)
+    labels = torch.as_tensor(data['mode_labels'], device=device)
+    S = torch.as_tensor(pool['s'][mask][:, :4] / scale, device=device)
+    sb = torch.as_tensor(pool['s'][mask][:, 4:], device=device)
+    sm = torch.as_tensor(pool['mode'][mask], device=device)
+    idx = np.zeros(len(S), np.int64)
+    for i in range(0, len(S), chunk):
+        d = torch.cdist(S[i:i + chunk], Xn)
+        d = d + 10. * (sb[i:i + chunk, None, :] != bits[None]).any(-1) + 10. * (sm[i:i + chunk, None] != labels[None])
+        idx[i:i + chunk] = d.argmin(1).cpu().numpy()
+    return idx
+
+
+def synthetic_from_pool(pool, data, mask, shadow, mode_match=False, device='cpu'):
     if shadow:
-        idx = pool['shadow_idx'][mask]
+        idx = mode_matched_shadow(pool, data, mask, device) if mode_match else pool['shadow_idx'][mask]
         real = real_transitions(data)
         return {k: real[k][idx] for k in ('s', 'a', 'r', 's2', 'done', 'mode')}
     return dict(s=pool['s'][mask].astype(np.float32), a=pool['a'][mask].astype(np.float32), r=pool['r'][mask].astype(np.float32),
@@ -106,7 +127,8 @@ def run_one(arm, learner_name, seed, env, data, meta, syn, args, device, cap=Non
         stream_pos = (stream_pos + n) % len(syn['s'])
     if syn is not None:
         feed(cap)
-    learner = make_learner(learner_name, data, device)
+    kw = dict(beta=args.iql_beta) if (learner_name == 'iql' and args.iql_beta is not None) else {}
+    learner = make_learner(learner_name, data, device, **kw)
     frac = args.synthetic_fraction if syn is not None else 0.
     curve, started = [], time.perf_counter()
     for step in range(1, args.steps + 1):
@@ -139,6 +161,8 @@ def main():
     parser.add_argument('--use', default='both', choices=('none', 'value', 'policy', 'both'))
     parser.add_argument('--subset', default='all')
     parser.add_argument('--shadow', action='store_true')
+    parser.add_argument('--shadow-mode-match', action='store_true')
+    parser.add_argument('--iql-beta', type=float, default=None)
     parser.add_argument('--learners', nargs='+', default=['iql', 'td3bc'])
     parser.add_argument('--seeds', nargs='+', type=int, default=[0, 1, 2, 3, 4])
     parser.add_argument('--steps', type=int, default=150000)
@@ -154,17 +178,18 @@ def main():
     pools = [load_pool(p) for p in args.pool]
     pmeta = pools[0][1]
     cap = None
+    beta_tag = f'-beta{args.iql_beta:g}' if args.iql_beta is not None else ''
     if args.use == 'none':
-        syn, arm = None, 'pool-none'
+        syn, arm = None, 'pool-none' + beta_tag
     else:
         parts, kept, total = [], 0, 0
         for pool, _ in pools:
             mask = subset_mask(pool, args.subset)
-            parts.append(synthetic_from_pool(pool, data, mask, args.shadow))
+            parts.append(synthetic_from_pool(pool, data, mask, args.shadow or args.shadow_mode_match, args.shadow_mode_match, device))
             kept += int(mask.sum()); total += len(mask)
         syn = {k: np.concatenate([q[k] for q in parts]) for k in parts[0]}
         cap = len(parts[0]['s'])                      # ring capacity = one pool's subset
-        tag = ('-shadow' if args.shadow else '') + (f'-refresh{args.refresh}x{len(pools)}' if args.refresh else '')
+        tag = ('-shadowmode' if args.shadow_mode_match else '-shadow' if args.shadow else '') + (f'-refresh{args.refresh}x{len(pools)}' if args.refresh else '') + beta_tag
         # Pool identity goes into the arm name, otherwise runs on different pools collide on the same result directory.
         stems = [Path(x).stem for x in args.pool]
         if len(stems) > 1:
