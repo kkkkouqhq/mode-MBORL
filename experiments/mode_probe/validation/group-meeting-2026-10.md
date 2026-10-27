@@ -38,7 +38,7 @@ python -m experiments.mode_dyna.make_figures --root $MBORL_DATA_ROOT --out $MBOR
 ## 第 3 页　D4RL 预验证：结果不明显（3 分钟）
 
 - 实现：MDN 行为策略出 K=20 个候选，集成动力学滚 H 步 + FQE 末端价值，取最大者执行；H=0 即只用 critic。
-- **图**：`report-figs/fig1_d4rl_horizon.png`（6 任务 × 5 seeds，分数 vs H，按决策规则分线）。
+- **图**：`report-figs/fig1_d4rl_horizon.png`（6 任务 × 5 seeds，分数 vs H，按决策规则分线）；配合 `fig1b_d4rl_mode_structure.png`（门 2：每状态多模态比例、模式身份持续率 vs 随机水平、平均连续步数）。
 - 结论两条：(1) **H=0 几乎总是最好**，replay 任务加模型反而大幅下降（hopper-mr：H=0 ≈ 90，H=5 ≈ 37）；
   (2) 各种按模式的决策规则（mode_average / mode_lcb / stratified）之间**没有稳定差别**。
 - 数据：`$MBORL_DATA_ROOT/mode-probe-runs/<task>/seed_k/evaluation/episodes.jsonl`；详见 checkpoint 第 2.1 节。

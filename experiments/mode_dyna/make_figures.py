@@ -2,6 +2,7 @@
 
 Inputs (defaults under $MBORL_DATA_ROOT):
   mode-probe-runs/<task>/seed_k/evaluation/episodes.jsonl      D4RL validation (fig1)
+  mode-probe-gates/diagnose/**/diagnose.json                   D4RL mode-structure diagnostics (fig1b)
   mode-dyna/fork_k3/data.npz                                   fork environment (fig2)
   mode-dyna/{phase1,phase1-controls,phase2,phase2-h5}/<arm>/<learner>/seed_k.json   (fig3-fig6)
   mode-dyna/pool-study/<arm>/<learner>/seed_k.json             data-value study (fig7)
@@ -124,6 +125,47 @@ def fig_d4rl(root, out):
     fig.suptitle('D4RL validation: H=0 (critic only) vs H>=1 (model rollouts); 5 seeds', fontsize=10)
     fig.tight_layout()
     p = out / 'fig1_d4rl_horizon.png'
+    fig.savefig(p, dpi=150); plt.close(fig)
+    return p
+
+
+def fig_d4rl_modes(root, out):
+    """Gate-2 diagnostics: is the D4RL behaviour data multimodal at the same state, and do modes persist?"""
+    base = Path(root) / 'mode-probe-gates'
+    files = list((base / 'diagnose').glob('**/diagnose.json')) or list(base.glob('*/**/diagnose.json'))
+    per = {}
+    for f in files:
+        r = json.loads(f.read_text())
+        per.setdefault((r['task'], r['seed']), r)          # first file per (task, seed)
+    if not per:
+        return None
+    tasks = sorted({t for t, _ in per})
+    agg = lambda fn: [np.mean([fn(r) for (t, _), r in per.items() if t == task]) for task in tasks]
+    ge2 = agg(lambda r: r['multimodality']['share_states_ge2_active_at_0p1'])
+    eff = agg(lambda r: r['multimodality']['effective_modes']['mean'])
+    lag1 = agg(lambda r: r['persistence']['lag1'])
+    chance = agg(lambda r: r['persistence']['chance'])
+    run = agg(lambda r: r['persistence']['mean_run_length'])
+    short = [t.replace('-v2', '').replace('medium-', 'm-').replace('replay', 'r').replace('expert', 'e') for t in tasks]
+    x = np.arange(len(tasks))
+    fig, axes = plt.subplots(1, 3, figsize=(12, 3.3))
+    axes[0].bar(x, ge2, color='tab:blue')
+    axes[0].set_title('share of states with >=2 active modes (alpha>=0.1)', fontsize=9)
+    axes[0].set_ylim(0, 1)
+    axes[1].bar(x - .2, lag1, .4, label='lag-1 persistence of mode id', color='tab:orange')
+    axes[1].bar(x + .2, chance, .4, label='chance level', color='tab:gray')
+    axes[1].set_title('does the mode identity persist along trajectories?', fontsize=9)
+    axes[1].set_ylim(0, 1); axes[1].legend(fontsize=7)
+    axes[2].bar(x, run, color='tab:green')
+    axes[2].axhline(5, ls='--', color='gray', lw=1); axes[2].text(-.45, 5, 'rollout H=5', fontsize=7, ha='left', va='bottom', color='gray')
+    axes[2].set_title('mean run length of the same mode (steps)', fontsize=9)
+    for ax in axes:
+        ax.set_xticks(x); ax.set_xticklabels(short, rotation=30, ha='right', fontsize=8)
+    for i, e in enumerate(eff):
+        axes[0].text(i, ge2[i] + .02, f'eff {e:.2f}', ha='center', fontsize=7)
+    fig.suptitle('D4RL behaviour data seen through the fitted MDN (gate-2 diagnostics, mean over seeds)', fontsize=10)
+    fig.tight_layout()
+    p = out / 'fig1b_d4rl_mode_structure.png'
     fig.savefig(p, dpi=150); plt.close(fig)
     return p
 
@@ -296,7 +338,7 @@ def main():
     args = parser.parse_args()
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
-    for fn in (fig_d4rl, fig_env, fig_phase1, fig_commitment, fig_phase2, fig_pool):
+    for fn in (fig_d4rl, fig_d4rl_modes, fig_env, fig_phase1, fig_commitment, fig_phase2, fig_pool):
         try:
             p = fn(args.root, out)
             print(f'{fn.__name__:<16} -> {p if p else "skipped (inputs missing)"}', flush=True)
