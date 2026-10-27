@@ -186,3 +186,41 @@ python -m experiments.mode_dyna.make_figures --root $MBORL_DATA_ROOT --out $MBOR
 | 数据价值研究 | `$MBORL_DATA_ROOT/mode-dyna/pool-study/summary{,2,3}.txt` |
 | 汇报图 | `$MBORL_DATA_ROOT/report-figs/fig1–fig6*.png`（`make_figures.py` 生成） |
 | 代码 | `experiments/mode_probe/`（D4RL）、`experiments/mode_dyna/`（自建环境与数据价值研究） |
+
+---
+
+## 精简版：实验部分只讲两块（英文讲稿要点）
+
+### Block 1 — Committing to a mode is worse than re-selecting it
+
+公式页：
+- Behaviour policy as a mixture of modes: \(\pi_b(a\mid s)=\sum_k \alpha_k(s)\,\pi_k(a\mid s)\)（自建环境里 \(\pi_k\) = 风格控制器，\(\alpha_k(s)\) = 该位置数据里各模式的频率）
+- Mode-level rollout from \(s_0\sim\mathcal D\), length \(h\): \(a_t\sim\pi_{k_t}(\cdot\mid s_t)\), \(s_{t+1}\sim P(\cdot\mid s_t,a_t)\)
+- Per-step re-selection: \(k_t\sim\zeta(\cdot\mid s_t)\ \forall t\)（\(\zeta=\alpha\) 时就是按行为策略滚）
+- Commitment: \(k_0\sim\zeta(\cdot\mid s_0),\ k_t=k_0\ (0<t<h)\)
+- 一般形式（决策间隔 \(n\)）：\(k_t=\zeta\text{-draw if } t \bmod n=0,\ \text{else } k_{t-1}\)
+- 两种用途：(i) 生成合成数据训练 IQL/TD3+BC；(ii) 直接部署分层策略
+
+图：fig3（C vs D；M1 的 β=0/0.5/1）+ fig4（部署 vs 数据，决策间隔 1/5/岔路口/20）。数字：C 89.1 vs D 77.9（D 低于不增强 82.5）；
+TD3+BC 36.2 vs 5.8；M1 β=0/0.5/1：105/122/124；部署 每步 119.5、每 5 步 102.7、岔路口 99.3、每 20 步 19.7。
+
+注意：最干净的对照是 C vs D（不涉及价值函数）。M1 系列的 hyper-Q 用 max 目标（学的是"每步可换"的价值），β 只改数据和执行；
+M1-b0 的分层部署是整个 episode 只选一次。被问到时如实说明。
+
+### Block 2 — Learning the mode value with a max Bellman target fails offline
+
+公式页：
+- LOM 的 hyper-Q（命题 1，不对模式自举）：\(Q_H(s,u)=\mathbb E_{a\sim\pi_u(\cdot\mid s)}\big[Q^{\pi_b}(s,a)\big]\)；LOM 把"直接用 Bellman 学"列为未来工作并指出外推风险
+- 在带模式标签的离线转移 \((s,u,r,s')\) 上直接学：\(\mathcal L(\theta)=\mathbb E_{\mathcal D}\big[(Q_H^\theta(s,u)-y)^2\big]\)
+  - max: \(y=r+\gamma(1-d)\max_{u'}\bar Q_H(s',u')\)
+  - masked: \(y=r+\gamma(1-d)\max_{u'\in\mathcal U(s')}\bar Q_H(s',u')\)，\(\mathcal U(s')=\{u':\alpha_{u'}(s')\ge\tau\}\)
+  - sarsa: \(y=r+\gamma(1-d)\,\bar Q_H(s',u)\)（"一直执行 u"的价值 \(Q^{\pi_u}\)）
+- 问题所在：在走廊里的 \(s'\) 只有一个模式有数据，另一个模式的 \(\bar Q_H(s',u')\) 从未被拟合，max 却会取到它，误差经自举传给所有前驱状态
+  ——这是离线 RL 里 OOD 动作高估在"模式空间"的对应物，哪怕只有 2 个模式
+
+图：**fig7**（不是 fig3/fig4）。fig3 里 M1 的 hier（119.5）作为正对照：同样的 max 目标，在真实动力学 rollout 让每个状态都有两个模式的数据时完全没问题。
+数字：只用离线数据、max 目标的选择器部署 −50 / +22（不同运行之间差异极大，低于固定一种风格 ≈6）；masked 70–73（`lomq` 下不稳定）；sarsa 84–88.5 且稳定。
+学习模型提供的覆盖不可信时，max 目标同样失败（−78，学会"穿墙"）。
+
+fig7 里 `lomq` 的 max 柱若缺失，补跑（只用真实数据，几分钟一个 seed）：
+`python -m experiments.mode_dyna.run_phase1 --data $MBORL_DATA_ROOT/mode-dyna/fork_k3/data.npz --output $MBORL_DATA_ROOT/mode-dyna/phase2 --arms lomq --learners iql --hyper-bootstrap max --seeds 0 1 2 3 4 --device cuda`

@@ -270,6 +270,59 @@ def fig_phase2(root, out):
     return p
 
 
+def fig_bootstrap(root, out):
+    """Hyper-Q learned from REAL data only, three Bellman targets; deployment score of the greedy selector (hier).
+    The selector never sees model data in these arms, so runs from phase2 / phase2-h5, any penalty and any learner
+    are pooled (their hier differs only through the random stream)."""
+    base = Path(root) / 'mode-dyna'
+    runs = defaultdict(list)
+    for d in ('phase2', 'phase2-h5'):
+        for (arm, _), rs in load_runs(base / d).items():
+            for prefix in ('lomq', 'M1real-fork', 'M1real-b1'):
+                if arm == prefix or arm.startswith(prefix + '+') or arm.startswith(prefix + '~'):
+                    bs = arm.split('~')[1] if '~' in arm else 'max'
+                    runs[(prefix, bs)] += [r['final']['hier_normalized'] for r in rs if 'hier_normalized' in r['final']]
+    if not runs:
+        return None
+    groups = [('lomq', 'no synthetic data, switch at forks'), ('M1real-fork', 'switch at forks'), ('M1real-b1', 'switch every step')]
+    targets = ['max', 'masked', 'sarsa']
+    fig, ax = plt.subplots(figsize=(8, 3.8))
+    w = .27
+    for i, (g, label) in enumerate(groups):
+        for j, t in enumerate(targets):
+            v = runs.get((g, t), [])
+            if not v:
+                continue
+            x = j + (i - 1) * w
+            lo, hi = ci(v)
+            ax.bar(x, np.mean(v), w, color=['tab:blue', 'tab:orange', 'tab:green'][i], alpha=.8, label=label if j == 0 or not ax.get_legend_handles_labels()[1].count(label) else None)
+            ax.errorbar(x, np.mean(v), yerr=[[np.mean(v) - lo], [hi - np.mean(v)]], color='k', capsize=2)
+            ax.scatter(np.full(len(v), x) + RNG.uniform(-.06, .06, len(v)), v, s=6, color='k', zorder=3)
+    p1 = load_runs(base / 'phase1')
+    for arm, txt in (('M1-b1', 'max target + true-dynamics coverage (phase 1), every step'), ('M1-fork', 'same, switch at forks')):
+        st = stat(p1, arm, 'iql', 'hier_normalized')
+        if st:
+            ax.axhline(st[0], ls='--', color='gray', lw=1)
+            ax.text(2.45, st[0], txt, fontsize=7, ha='right', va='bottom', color='gray')
+    crit = base / 'fork_k3' / 'criteria.json'
+    if crit.exists():
+        ref = json.loads(crit.read_text())['reference_returns']
+        style = 100 * (ref['best_fixed_style'] - ref['data_mean']) / (ref['optimal_route'] - ref['data_mean'])
+        ax.axhline(style, ls=':', color='red', lw=1)
+        ax.text(2.45, style, 'always one fixed style', fontsize=7, ha='right', va='bottom', color='red')
+    ax.set_xticks(range(3))
+    ax.set_xticklabels([r"max: $r+\gamma\,\max_{u'}Q_H(s',u')$", r"masked: $r+\gamma\,\max_{u'\in\mathcal{U}(s')}Q_H(s',u')$",
+                        r"sarsa: $r+\gamma\,Q_H(s',u)$"], fontsize=8)
+    ax.axhline(0, color='k', lw=.5)
+    ax.set_ylabel('deployment score of greedy mode selector')
+    ax.set_title('Hyper-Q learned from offline data only: effect of the Bellman target (dots = runs)', fontsize=10)
+    ax.legend(fontsize=7, loc='lower right')
+    fig.tight_layout()
+    p = out / 'fig7_hyperq_bootstrap.png'
+    fig.savefig(p, dpi=150); plt.close(fig)
+    return p
+
+
 POOL_ARMS = [
     ('pool-both-all', 'fixed pool, both modules'),
     ('pool-both-all-refresh2000x5', 'refreshing stream, both'),
@@ -338,7 +391,7 @@ def main():
     args = parser.parse_args()
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
-    for fn in (fig_d4rl, fig_d4rl_modes, fig_env, fig_phase1, fig_commitment, fig_phase2, fig_pool):
+    for fn in (fig_d4rl, fig_d4rl_modes, fig_env, fig_phase1, fig_commitment, fig_phase2, fig_pool, fig_bootstrap):
         try:
             p = fn(args.root, out)
             print(f'{fn.__name__:<16} -> {p if p else "skipped (inputs missing)"}', flush=True)
