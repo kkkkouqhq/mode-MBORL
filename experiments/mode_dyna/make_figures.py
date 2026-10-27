@@ -312,7 +312,7 @@ def fig_bootstrap(root, out):
         ax.text(2.45, style, 'always one fixed style', fontsize=7, ha='right', va='bottom', color='red')
     ax.set_xticks(range(3))
     ax.set_xticklabels([r"max: $r+\gamma\,\max_{u'}Q_H(s',u')$", r"masked: $r+\gamma\,\max_{u'\in\mathcal{U}(s')}Q_H(s',u')$",
-                        r"sarsa: $r+\gamma\,Q_H(s',u)$"], fontsize=8)
+                        r"keep-mode: $r+\gamma\,Q_H(s',u)$"], fontsize=8)
     ax.axhline(0, color='k', lw=.5)
     ax.set_ylabel('deployment score of greedy mode selector')
     ax.set_title('Hyper-Q learned from offline data only: effect of the Bellman target (dots = runs)', fontsize=10)
