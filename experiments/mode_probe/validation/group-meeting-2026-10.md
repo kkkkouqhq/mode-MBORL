@@ -214,7 +214,9 @@ M1-b0 的分层部署是整个 episode 只选一次。被问到时如实说明�
 - 在带模式标签的离线转移 \((s,u,r,s')\) 上直接学：\(\mathcal L(\theta)=\mathbb E_{\mathcal D}\big[(Q_H^\theta(s,u)-y)^2\big]\)
   - max: \(y=r+\gamma(1-d)\max_{u'}\bar Q_H(s',u')\)
   - masked: \(y=r+\gamma(1-d)\max_{u'\in\mathcal U(s')}\bar Q_H(s',u')\)，\(\mathcal U(s')=\{u':\alpha_{u'}(s')\ge\tau\}\)
-  - sarsa: \(y=r+\gamma(1-d)\,\bar Q_H(s',u)\)（"一直执行 u"的价值 \(Q^{\pi_u}\)）
+  - keep-mode（代码里叫 `sarsa`）: \(y=r+\gamma(1-d)\,\bar Q_H(s',u)\)，\(u\) 是本条转移自己的标签——"一直执行 u"的价值 \(Q^{\pi_u}\)，
+    **不是** LOM 的目标（LOM：\(Q_H^{\zeta_b}(s,u)=\mathbb E_{a\sim\phi_u}[Q^{\pi_b}(s,a)]\)，\(Q^{\pi_b}\) 用数据中的下一动作做 SARSA，即"这一步选 u、之后按行为数据走"）。
+    两者的对比尚未做过；本节只能说"LOM 建议的贪心 max 目标在离线下失败，限制自举到有数据的模式可修复"。
 - 问题所在：在走廊里的 \(s'\) 只有一个模式有数据，另一个模式的 \(\bar Q_H(s',u')\) 从未被拟合，max 却会取到它，误差经自举传给所有前驱状态
   ——这是离线 RL 里 OOD 动作高估在"模式空间"的对应物，哪怕只有 2 个模式
 
