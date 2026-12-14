@@ -1,0 +1,1810 @@
+{
+  "purpose": "Implementation smoke validation only; not evidence of D4RL performance or method superiority.",
+  "tests_passed": 17,
+  "code_sha256": "fcf6c51643b0e406c13bd57c0b9147d11fc13f8f0a0c2bf48dd5850d756d3dd1",
+  "runs": [
+    {
+      "name": "validated-analytic",
+      "runtime": {
+        "python": "3.11.9",
+        "torch": "2.14.0",
+        "numpy": "2.4.6",
+        "platform": "macOS-26.5.2-arm64-arm-64bit"
+      },
+      "training_config_seed_0": {
+        "seed": 0,
+        "split_seed": 2026,
+        "modes": 2,
+        "hidden": 32,
+        "members": 3,
+        "batch_size": 64,
+        "behavior_steps": 80,
+        "dynamics_steps": 120,
+        "critic_steps": 120,
+        "lr": 0.0003,
+        "gamma": 0.99,
+        "device": "cpu",
+        "behavior": "oracle",
+        "right_probability": 0.1
+      },
+      "data_sha256": "dedddbc727e4ec9e0a39df8272b2109f454349697b72413a853d2b6d85c2bc9e",
+      "pipeline_seeds": [
+        0,
+        1
+      ],
+      "episode_rows": 120,
+      "decision_rows": 160,
+      "identity": {
+        "training": {
+          "split_seed": 2026,
+          "modes": 2,
+          "hidden": 32,
+          "members": 3,
+          "batch_size": 64,
+          "behavior_steps": 80,
+          "dynamics_steps": 120,
+          "critic_steps": 120,
+          "lr": 0.0003,
+          "gamma": 0.99,
+          "device": "cpu",
+          "behavior": "oracle",
+          "right_probability": 0.1
+        },
+        "planning": {
+          "candidates": 8,
+          "particles": 2,
+          "gamma": 0.99,
+          "tail_samples": 4,
+          "min_mode_weight": 0.01,
+          "state_penalty": 0.0,
+          "reward_penalty": 0.0,
+          "lcb_coef": 1.0
+        },
+        "data_sha256": "dedddbc727e4ec9e0a39df8272b2109f454349697b72413a853d2b6d85c2bc9e",
+        "training_code_sha256": "fcf6c51643b0e406c13bd57c0b9147d11fc13f8f0a0c2bf48dd5850d756d3dd1",
+        "evaluation_code_sha256": "fcf6c51643b0e406c13bd57c0b9147d11fc13f8f0a0c2bf48dd5850d756d3dd1",
+        "env_id": "toy",
+        "no_tail": true,
+        "evaluation_seed": 10000
+      },
+      "summary": [
+        {
+          "cohort": "07da92056e3a87f2",
+          "model": "learned",
+          "horizon": 1,
+          "method": "mixture_action",
+          "pipeline_seeds": 2,
+          "episodes": 6,
+          "mean_return": 13.107251731678843,
+          "ci_low": 13.02018245930473,
+          "ci_high": 13.194321004052957,
+          "mean_normalized_score": null,
+          "success_rate": 1.0
+        },
+        {
+          "cohort": "07da92056e3a87f2",
+          "model": "learned",
+          "horizon": 1,
+          "method": "mode_average",
+          "pipeline_seeds": 2,
+          "episodes": 6,
+          "mean_return": 2.883652066811919,
+          "ci_low": -0.8359037054081758,
+          "ci_high": 6.603207839032014,
+          "mean_normalized_score": null,
+          "success_rate": 0.5
+        },
+        {
+          "cohort": "07da92056e3a87f2",
+          "model": "learned",
+          "horizon": 1,
+          "method": "mode_lcb",
+          "pipeline_seeds": 2,
+          "episodes": 6,
+          "mean_return": -2.8208964932709932,
+          "ci_low": -4.943419085194667,
+          "ci_high": -0.6983739013473192,
+          "mean_normalized_score": null,
+          "success_rate": 0.16666666666666666
+        },
+        {
+          "cohort": "07da92056e3a87f2",
+          "model": "learned",
+          "horizon": 1,
+          "method": "stratified_action",
+          "pipeline_seeds": 2,
+          "episodes": 6,
+          "mean_return": 2.6581662725657225,
+          "ci_low": -1.0185412627955277,
+          "ci_high": 6.334873807926972,
+          "mean_normalized_score": null,
+          "success_rate": 0.5
+        },
+        {
+          "cohort": "07da92056e3a87f2",
+          "model": "learned",
+          "horizon": 1,
+          "method": "unimodal_action",
+          "pipeline_seeds": 2,
+          "episodes": 6,
+          "mean_return": 13.096583630889654,
+          "ci_low": 13.042868085205555,
+          "ci_high": 13.150299176573753,
+          "mean_normalized_score": null,
+          "success_rate": 1.0
+        },
+        {
+          "cohort": "07da92056e3a87f2",
+          "model": "learned",
+          "horizon": 5,
+          "method": "mixture_action",
+          "pipeline_seeds": 2,
+          "episodes": 6,
+          "mean_return": 13.157755859196186,
+          "ci_low": 13.097255416214466,
+          "ci_high": 13.218256302177906,
+          "mean_normalized_score": null,
+          "success_rate": 1.0
+        },
+        {
+          "cohort": "07da92056e3a87f2",
+          "model": "learned",
+          "horizon": 5,
+          "method": "mode_average",
+          "pipeline_seeds": 2,
+          "episodes": 6,
+          "mean_return": -8.142844973752895,
+          "ci_low": -8.215636710325876,
+          "ci_high": -8.070053237179915,
+          "mean_normalized_score": null,
+          "success_rate": 0.0
+        },
+        {
+          "cohort": "07da92056e3a87f2",
+          "model": "learned",
+          "horizon": 5,
+          "method": "mode_lcb",
+          "pipeline_seeds": 2,
+          "episodes": 6,
+          "mean_return": -8.287379164869588,
+          "ci_low": -8.597103500117859,
+          "ci_high": -7.977654829621315,
+          "mean_normalized_score": null,
+          "success_rate": 0.0
+        },
+        {
+          "cohort": "07da92056e3a87f2",
+          "model": "learned",
+          "horizon": 5,
+          "method": "stratified_action",
+          "pipeline_seeds": 2,
+          "episodes": 6,
+          "mean_return": -1.3847800977528095,
+          "ci_low": -1.4347382920483749,
+          "ci_high": -1.3348219034572442,
+          "mean_normalized_score": null,
+          "success_rate": 0.3333333333333333
+        },
+        {
+          "cohort": "07da92056e3a87f2",
+          "model": "learned",
+          "horizon": 5,
+          "method": "unimodal_action",
+          "pipeline_seeds": 2,
+          "episodes": 6,
+          "mean_return": 13.117185529321432,
+          "ci_low": 13.064573799570402,
+          "ci_high": 13.169797259072462,
+          "mean_normalized_score": null,
+          "success_rate": 1.0
+        },
+        {
+          "cohort": "07da92056e3a87f2",
+          "model": "oracle",
+          "horizon": 1,
+          "method": "mixture_action",
+          "pipeline_seeds": 2,
+          "episodes": 6,
+          "mean_return": 13.19943879234294,
+          "ci_low": 13.190564862142006,
+          "ci_high": 13.208312722543875,
+          "mean_normalized_score": null,
+          "success_rate": 1.0
+        },
+        {
+          "cohort": "07da92056e3a87f2",
+          "model": "oracle",
+          "horizon": 1,
+          "method": "mode_average",
+          "pipeline_seeds": 2,
+          "episodes": 6,
+          "mean_return": -3.697790171330174,
+          "ci_low": -5.974781772742669,
+          "ci_high": -1.4207985699176788,
+          "mean_normalized_score": null,
+          "success_rate": 0.16666666666666666
+        },
+        {
+          "cohort": "07da92056e3a87f2",
+          "model": "oracle",
+          "horizon": 1,
+          "method": "mode_lcb",
+          "pipeline_seeds": 2,
+          "episodes": 6,
+          "mean_return": -3.69348699785769,
+          "ci_low": -5.976862610628207,
+          "ci_high": -1.4101113850871723,
+          "mean_normalized_score": null,
+          "success_rate": 0.16666666666666666
+        },
+        {
+          "cohort": "07da92056e3a87f2",
+          "model": "oracle",
+          "horizon": 1,
+          "method": "stratified_action",
+          "pipeline_seeds": 2,
+          "episodes": 6,
+          "mean_return": 9.823704335838556,
+          "ci_low": 6.139484852552414,
+          "ci_high": 13.507923819124699,
+          "mean_normalized_score": null,
+          "success_rate": 0.8333333333333333
+        },
+        {
+          "cohort": "07da92056e3a87f2",
+          "model": "oracle",
+          "horizon": 1,
+          "method": "unimodal_action",
+          "pipeline_seeds": 2,
+          "episodes": 6,
+          "mean_return": 13.263230508193374,
+          "ci_low": 13.241081667443117,
+          "ci_high": 13.28537934894363,
+          "mean_normalized_score": null,
+          "success_rate": 1.0
+        },
+        {
+          "cohort": "07da92056e3a87f2",
+          "model": "oracle",
+          "horizon": 5,
+          "method": "mixture_action",
+          "pipeline_seeds": 2,
+          "episodes": 6,
+          "mean_return": 13.328832530106107,
+          "ci_low": 13.324028870711723,
+          "ci_high": 13.33363618950049,
+          "mean_normalized_score": null,
+          "success_rate": 1.0
+        },
+        {
+          "cohort": "07da92056e3a87f2",
+          "model": "oracle",
+          "horizon": 5,
+          "method": "mode_average",
+          "pipeline_seeds": 2,
+          "episodes": 6,
+          "mean_return": 13.456029700736204,
+          "ci_low": 13.436891509840885,
+          "ci_high": 13.475167891631523,
+          "mean_normalized_score": null,
+          "success_rate": 1.0
+        },
+        {
+          "cohort": "07da92056e3a87f2",
+          "model": "oracle",
+          "horizon": 5,
+          "method": "mode_lcb",
+          "pipeline_seeds": 2,
+          "episodes": 6,
+          "mean_return": 13.456029700736204,
+          "ci_low": 13.436891509840885,
+          "ci_high": 13.475167891631523,
+          "mean_normalized_score": null,
+          "success_rate": 1.0
+        },
+        {
+          "cohort": "07da92056e3a87f2",
+          "model": "oracle",
+          "horizon": 5,
+          "method": "stratified_action",
+          "pipeline_seeds": 2,
+          "episodes": 6,
+          "mean_return": 13.76124353396396,
+          "ci_low": 13.756067305803299,
+          "ci_high": 13.766419762124618,
+          "mean_normalized_score": null,
+          "success_rate": 1.0
+        },
+        {
+          "cohort": "07da92056e3a87f2",
+          "model": "oracle",
+          "horizon": 5,
+          "method": "unimodal_action",
+          "pipeline_seeds": 2,
+          "episodes": 6,
+          "mean_return": 13.31474775634706,
+          "ci_low": 13.295573711395264,
+          "ci_high": 13.333921801298857,
+          "mean_normalized_score": null,
+          "success_rate": 1.0
+        }
+      ],
+      "paired": [
+        {
+          "cohort": "07da92056e3a87f2",
+          "model": "learned",
+          "horizon": 1,
+          "method": "mixture_action",
+          "baseline": "stratified_action",
+          "pipeline_seeds": 2,
+          "mean_return_difference": 10.449085459113121,
+          "ci_low": 6.685308651377757,
+          "ci_high": 14.212862266848484,
+          "per_seed_differences": [
+            6.685308651377757,
+            14.212862266848484
+          ]
+        },
+        {
+          "cohort": "07da92056e3a87f2",
+          "model": "learned",
+          "horizon": 1,
+          "method": "mode_average",
+          "baseline": "mixture_action",
+          "pipeline_seeds": 2,
+          "mean_return_difference": -10.223599664866924,
+          "ci_low": -14.030224709461132,
+          "ci_high": -6.416974620272716,
+          "per_seed_differences": [
+            -6.416974620272716,
+            -14.030224709461132
+          ]
+        },
+        {
+          "cohort": "07da92056e3a87f2",
+          "model": "learned",
+          "horizon": 1,
+          "method": "mode_average",
+          "baseline": "stratified_action",
+          "pipeline_seeds": 2,
+          "mean_return_difference": 0.22548579424619675,
+          "ci_low": 0.182637557387352,
+          "ci_high": 0.2683340311050415,
+          "per_seed_differences": [
+            0.2683340311050415,
+            0.182637557387352
+          ]
+        },
+        {
+          "cohort": "07da92056e3a87f2",
+          "model": "learned",
+          "horizon": 1,
+          "method": "mode_lcb",
+          "baseline": "mixture_action",
+          "pipeline_seeds": 2,
+          "mean_return_difference": -15.928148224949837,
+          "ci_low": -18.137740089247625,
+          "ci_high": -13.71855636065205,
+          "per_seed_differences": [
+            -13.71855636065205,
+            -18.137740089247625
+          ]
+        },
+        {
+          "cohort": "07da92056e3a87f2",
+          "model": "learned",
+          "horizon": 1,
+          "method": "mode_lcb",
+          "baseline": "stratified_action",
+          "pipeline_seeds": 2,
+          "mean_return_difference": -5.479062765836716,
+          "ci_low": -7.033247709274292,
+          "ci_high": -3.9248778223991394,
+          "per_seed_differences": [
+            -7.033247709274292,
+            -3.9248778223991394
+          ]
+        },
+        {
+          "cohort": "07da92056e3a87f2",
+          "model": "learned",
+          "horizon": 1,
+          "method": "stratified_action",
+          "baseline": "mixture_action",
+          "pipeline_seeds": 2,
+          "mean_return_difference": -10.449085459113121,
+          "ci_low": -14.212862266848484,
+          "ci_high": -6.685308651377757,
+          "per_seed_differences": [
+            -6.685308651377757,
+            -14.212862266848484
+          ]
+        },
+        {
+          "cohort": "07da92056e3a87f2",
+          "model": "learned",
+          "horizon": 1,
+          "method": "unimodal_action",
+          "baseline": "mixture_action",
+          "pipeline_seeds": 2,
+          "mean_return_difference": -0.01066810078918934,
+          "ci_low": -0.044021827479203544,
+          "ci_high": 0.022685625900824864,
+          "per_seed_differences": [
+            0.022685625900824864,
+            -0.044021827479203544
+          ]
+        },
+        {
+          "cohort": "07da92056e3a87f2",
+          "model": "learned",
+          "horizon": 1,
+          "method": "unimodal_action",
+          "baseline": "stratified_action",
+          "pipeline_seeds": 2,
+          "mean_return_difference": 10.438417358323932,
+          "ci_low": 6.7079942772785826,
+          "ci_high": 14.168840439369282,
+          "per_seed_differences": [
+            6.7079942772785826,
+            14.168840439369282
+          ]
+        },
+        {
+          "cohort": "07da92056e3a87f2",
+          "model": "learned",
+          "horizon": 5,
+          "method": "mixture_action",
+          "baseline": "stratified_action",
+          "pipeline_seeds": 2,
+          "mean_return_difference": 14.542535956948996,
+          "ci_low": 14.53199370826284,
+          "ci_high": 14.55307820563515,
+          "per_seed_differences": [
+            14.53199370826284,
+            14.55307820563515
+          ]
+        },
+        {
+          "cohort": "07da92056e3a87f2",
+          "model": "learned",
+          "horizon": 5,
+          "method": "mode_average",
+          "baseline": "mixture_action",
+          "pipeline_seeds": 2,
+          "mean_return_difference": -21.300600832949083,
+          "ci_low": -21.433893012503784,
+          "ci_high": -21.167308653394382,
+          "per_seed_differences": [
+            -21.167308653394382,
+            -21.433893012503784
+          ]
+        },
+        {
+          "cohort": "07da92056e3a87f2",
+          "model": "learned",
+          "horizon": 5,
+          "method": "mode_average",
+          "baseline": "stratified_action",
+          "pipeline_seeds": 2,
+          "mean_return_difference": -6.758064876000086,
+          "ci_low": -6.880814806868632,
+          "ci_high": -6.63531494513154,
+          "per_seed_differences": [
+            -6.63531494513154,
+            -6.880814806868632
+          ]
+        },
+        {
+          "cohort": "07da92056e3a87f2",
+          "model": "learned",
+          "horizon": 5,
+          "method": "mode_lcb",
+          "baseline": "mixture_action",
+          "pipeline_seeds": 2,
+          "mean_return_difference": -21.44513502406577,
+          "ci_low": -21.694358916332323,
+          "ci_high": -21.19591113179922,
+          "per_seed_differences": [
+            -21.694358916332323,
+            -21.19591113179922
+          ]
+        },
+        {
+          "cohort": "07da92056e3a87f2",
+          "model": "learned",
+          "horizon": 5,
+          "method": "mode_lcb",
+          "baseline": "stratified_action",
+          "pipeline_seeds": 2,
+          "mean_return_difference": -6.902599067116777,
+          "ci_low": -7.162365208069484,
+          "ci_high": -6.642832926164071,
+          "per_seed_differences": [
+            -7.162365208069484,
+            -6.642832926164071
+          ]
+        },
+        {
+          "cohort": "07da92056e3a87f2",
+          "model": "learned",
+          "horizon": 5,
+          "method": "stratified_action",
+          "baseline": "mixture_action",
+          "pipeline_seeds": 2,
+          "mean_return_difference": -14.542535956948996,
+          "ci_low": -14.55307820563515,
+          "ci_high": -14.53199370826284,
+          "per_seed_differences": [
+            -14.53199370826284,
+            -14.55307820563515
+          ]
+        },
+        {
+          "cohort": "07da92056e3a87f2",
+          "model": "learned",
+          "horizon": 5,
+          "method": "unimodal_action",
+          "baseline": "mixture_action",
+          "pipeline_seeds": 2,
+          "mean_return_difference": -0.040570329874753945,
+          "ci_low": -0.15368250260750452,
+          "ci_high": 0.07254184285799663,
+          "per_seed_differences": [
+            0.07254184285799663,
+            -0.15368250260750452
+          ]
+        },
+        {
+          "cohort": "07da92056e3a87f2",
+          "model": "learned",
+          "horizon": 5,
+          "method": "unimodal_action",
+          "baseline": "stratified_action",
+          "pipeline_seeds": 2,
+          "mean_return_difference": 14.501965627074242,
+          "ci_low": 14.399395703027645,
+          "ci_high": 14.604535551120838,
+          "per_seed_differences": [
+            14.604535551120838,
+            14.399395703027645
+          ]
+        },
+        {
+          "cohort": "07da92056e3a87f2",
+          "model": "oracle",
+          "horizon": 1,
+          "method": "mixture_action",
+          "baseline": "stratified_action",
+          "pipeline_seeds": 2,
+          "mean_return_difference": 3.375734456504385,
+          "ci_low": -0.29961109658082324,
+          "ci_high": 7.051080009589593,
+          "per_seed_differences": [
+            7.051080009589593,
+            -0.29961109658082324
+          ]
+        },
+        {
+          "cohort": "07da92056e3a87f2",
+          "model": "oracle",
+          "horizon": 1,
+          "method": "mode_average",
+          "baseline": "mixture_action",
+          "pipeline_seeds": 2,
+          "mean_return_difference": -16.897228963673115,
+          "ci_low": -19.183094495286543,
+          "ci_high": -14.611363432059685,
+          "per_seed_differences": [
+            -14.611363432059685,
+            -19.183094495286543
+          ]
+        },
+        {
+          "cohort": "07da92056e3a87f2",
+          "model": "oracle",
+          "horizon": 1,
+          "method": "mode_average",
+          "baseline": "stratified_action",
+          "pipeline_seeds": 2,
+          "mean_return_difference": -13.52149450716873,
+          "ci_low": -19.48270559186737,
+          "ci_high": -7.560283422470093,
+          "per_seed_differences": [
+            -7.560283422470093,
+            -19.48270559186737
+          ]
+        },
+        {
+          "cohort": "07da92056e3a87f2",
+          "model": "oracle",
+          "horizon": 1,
+          "method": "mode_lcb",
+          "baseline": "mixture_action",
+          "pipeline_seeds": 2,
+          "mean_return_difference": -16.892925790200632,
+          "ci_low": -19.185175333172083,
+          "ci_high": -14.60067624722918,
+          "per_seed_differences": [
+            -14.60067624722918,
+            -19.185175333172083
+          ]
+        },
+        {
+          "cohort": "07da92056e3a87f2",
+          "model": "oracle",
+          "horizon": 1,
+          "method": "mode_lcb",
+          "baseline": "stratified_action",
+          "pipeline_seeds": 2,
+          "mean_return_difference": -13.517191333696246,
+          "ci_low": -19.484786429752905,
+          "ci_high": -7.549596237639586,
+          "per_seed_differences": [
+            -7.549596237639586,
+            -19.484786429752905
+          ]
+        },
+        {
+          "cohort": "07da92056e3a87f2",
+          "model": "oracle",
+          "horizon": 1,
+          "method": "stratified_action",
+          "baseline": "mixture_action",
+          "pipeline_seeds": 2,
+          "mean_return_difference": -3.375734456504385,
+          "ci_low": -7.051080009589593,
+          "ci_high": 0.29961109658082324,
+          "per_seed_differences": [
+            -7.051080009589593,
+            0.29961109658082324
+          ]
+        },
+        {
+          "cohort": "07da92056e3a87f2",
+          "model": "oracle",
+          "horizon": 1,
+          "method": "unimodal_action",
+          "baseline": "mixture_action",
+          "pipeline_seeds": 2,
+          "mean_return_difference": 0.06379171585043271,
+          "ci_low": 0.05051680530110995,
+          "ci_high": 0.07706662639975548,
+          "per_seed_differences": [
+            0.05051680530110995,
+            0.07706662639975548
+          ]
+        },
+        {
+          "cohort": "07da92056e3a87f2",
+          "model": "oracle",
+          "horizon": 1,
+          "method": "unimodal_action",
+          "baseline": "stratified_action",
+          "pipeline_seeds": 2,
+          "mean_return_difference": 3.4395261723548174,
+          "ci_low": -0.2225444701810678,
+          "ci_high": 7.101596814890702,
+          "per_seed_differences": [
+            7.101596814890702,
+            -0.2225444701810678
+          ]
+        },
+        {
+          "cohort": "07da92056e3a87f2",
+          "model": "oracle",
+          "horizon": 5,
+          "method": "mixture_action",
+          "baseline": "stratified_action",
+          "pipeline_seeds": 2,
+          "mean_return_difference": -0.43241100385785103,
+          "ci_low": -0.44239089141289395,
+          "ci_high": -0.4224311163028081,
+          "per_seed_differences": [
+            -0.4224311163028081,
+            -0.44239089141289395
+          ]
+        },
+        {
+          "cohort": "07da92056e3a87f2",
+          "model": "oracle",
+          "horizon": 5,
+          "method": "mode_average",
+          "baseline": "mixture_action",
+          "pipeline_seeds": 2,
+          "mean_return_difference": 0.1271971706300974,
+          "ci_low": 0.11286263912916183,
+          "ci_high": 0.14153170213103294,
+          "per_seed_differences": [
+            0.14153170213103294,
+            0.11286263912916183
+          ]
+        },
+        {
+          "cohort": "07da92056e3a87f2",
+          "model": "oracle",
+          "horizon": 5,
+          "method": "mode_average",
+          "baseline": "stratified_action",
+          "pipeline_seeds": 2,
+          "mean_return_difference": -0.30521383322775364,
+          "ci_low": -0.3295282522837321,
+          "ci_high": -0.28089941417177516,
+          "per_seed_differences": [
+            -0.28089941417177516,
+            -0.3295282522837321
+          ]
+        },
+        {
+          "cohort": "07da92056e3a87f2",
+          "model": "oracle",
+          "horizon": 5,
+          "method": "mode_lcb",
+          "baseline": "mixture_action",
+          "pipeline_seeds": 2,
+          "mean_return_difference": 0.1271971706300974,
+          "ci_low": 0.11286263912916183,
+          "ci_high": 0.14153170213103294,
+          "per_seed_differences": [
+            0.14153170213103294,
+            0.11286263912916183
+          ]
+        },
+        {
+          "cohort": "07da92056e3a87f2",
+          "model": "oracle",
+          "horizon": 5,
+          "method": "mode_lcb",
+          "baseline": "stratified_action",
+          "pipeline_seeds": 2,
+          "mean_return_difference": -0.30521383322775364,
+          "ci_low": -0.3295282522837321,
+          "ci_high": -0.28089941417177516,
+          "per_seed_differences": [
+            -0.28089941417177516,
+            -0.3295282522837321
+          ]
+        },
+        {
+          "cohort": "07da92056e3a87f2",
+          "model": "oracle",
+          "horizon": 5,
+          "method": "stratified_action",
+          "baseline": "mixture_action",
+          "pipeline_seeds": 2,
+          "mean_return_difference": 0.43241100385785103,
+          "ci_low": 0.4224311163028081,
+          "ci_high": 0.44239089141289395,
+          "per_seed_differences": [
+            0.4224311163028081,
+            0.44239089141289395
+          ]
+        },
+        {
+          "cohort": "07da92056e3a87f2",
+          "model": "oracle",
+          "horizon": 5,
+          "method": "unimodal_action",
+          "baseline": "mixture_action",
+          "pipeline_seeds": 2,
+          "mean_return_difference": -0.014084773759047188,
+          "ci_low": -0.03806247810522715,
+          "ci_high": 0.009892930587132772,
+          "per_seed_differences": [
+            -0.03806247810522715,
+            0.009892930587132772
+          ]
+        },
+        {
+          "cohort": "07da92056e3a87f2",
+          "model": "oracle",
+          "horizon": 5,
+          "method": "unimodal_action",
+          "baseline": "stratified_action",
+          "pipeline_seeds": 2,
+          "mean_return_difference": -0.4464957776168982,
+          "ci_low": -0.4604935944080353,
+          "ci_high": -0.43249796082576114,
+          "per_seed_differences": [
+            -0.4604935944080353,
+            -0.43249796082576114
+          ]
+        }
+      ]
+    },
+    {
+      "name": "validated-learned",
+      "runtime": {
+        "python": "3.11.9",
+        "torch": "2.14.0",
+        "numpy": "2.4.6",
+        "platform": "macOS-26.5.2-arm64-arm-64bit"
+      },
+      "training_config_seed_0": {
+        "seed": 0,
+        "split_seed": 2026,
+        "modes": 2,
+        "hidden": 32,
+        "members": 3,
+        "batch_size": 64,
+        "behavior_steps": 120,
+        "dynamics_steps": 120,
+        "critic_steps": 120,
+        "lr": 0.0003,
+        "gamma": 0.99,
+        "device": "cpu",
+        "behavior": "learned",
+        "right_probability": 0.1
+      },
+      "data_sha256": "dedddbc727e4ec9e0a39df8272b2109f454349697b72413a853d2b6d85c2bc9e",
+      "pipeline_seeds": [
+        0,
+        1
+      ],
+      "episode_rows": 100,
+      "decision_rows": 120,
+      "identity": {
+        "training": {
+          "split_seed": 2026,
+          "modes": 2,
+          "hidden": 32,
+          "members": 3,
+          "batch_size": 64,
+          "behavior_steps": 120,
+          "dynamics_steps": 120,
+          "critic_steps": 120,
+          "lr": 0.0003,
+          "gamma": 0.99,
+          "device": "cpu",
+          "behavior": "learned",
+          "right_probability": 0.1
+        },
+        "planning": {
+          "candidates": 8,
+          "particles": 2,
+          "gamma": 0.99,
+          "tail_samples": 4,
+          "min_mode_weight": 0.01,
+          "state_penalty": 0.0,
+          "reward_penalty": 0.0,
+          "lcb_coef": 1.0
+        },
+        "data_sha256": "dedddbc727e4ec9e0a39df8272b2109f454349697b72413a853d2b6d85c2bc9e",
+        "training_code_sha256": "fcf6c51643b0e406c13bd57c0b9147d11fc13f8f0a0c2bf48dd5850d756d3dd1",
+        "evaluation_code_sha256": "fcf6c51643b0e406c13bd57c0b9147d11fc13f8f0a0c2bf48dd5850d756d3dd1",
+        "env_id": "toy",
+        "no_tail": false,
+        "evaluation_seed": 10000
+      },
+      "summary": [
+        {
+          "cohort": "4901d4ee93ca7557",
+          "model": "critic",
+          "horizon": 0,
+          "method": "mixture_action",
+          "pipeline_seeds": 2,
+          "episodes": 4,
+          "mean_return": -9.612389502115548,
+          "ci_low": -9.95505085028708,
+          "ci_high": -9.269728153944016,
+          "mean_normalized_score": null,
+          "success_rate": 0.0
+        },
+        {
+          "cohort": "4901d4ee93ca7557",
+          "model": "critic",
+          "horizon": 0,
+          "method": "mode_average",
+          "pipeline_seeds": 2,
+          "episodes": 4,
+          "mean_return": -6.798271724022925,
+          "ci_low": -10.132642216980457,
+          "ci_high": -3.4639012310653925,
+          "mean_normalized_score": null,
+          "success_rate": 0.0
+        },
+        {
+          "cohort": "4901d4ee93ca7557",
+          "model": "critic",
+          "horizon": 0,
+          "method": "mode_lcb",
+          "pipeline_seeds": 2,
+          "episodes": 4,
+          "mean_return": -6.847377517260611,
+          "ci_low": -10.135544963181019,
+          "ci_high": -3.5592100713402033,
+          "mean_normalized_score": null,
+          "success_rate": 0.0
+        },
+        {
+          "cohort": "4901d4ee93ca7557",
+          "model": "critic",
+          "horizon": 0,
+          "method": "stratified_action",
+          "pipeline_seeds": 2,
+          "episodes": 4,
+          "mean_return": -9.461129501461983,
+          "ci_low": -9.694493187591434,
+          "ci_high": -9.227765815332532,
+          "mean_normalized_score": null,
+          "success_rate": 0.0
+        },
+        {
+          "cohort": "4901d4ee93ca7557",
+          "model": "critic",
+          "horizon": 0,
+          "method": "unimodal_action",
+          "pipeline_seeds": 2,
+          "episodes": 4,
+          "mean_return": -9.460980516858399,
+          "ci_low": -9.541686244308949,
+          "ci_high": -9.38027478940785,
+          "mean_normalized_score": null,
+          "success_rate": 0.0
+        },
+        {
+          "cohort": "4901d4ee93ca7557",
+          "model": "learned",
+          "horizon": 1,
+          "method": "mixture_action",
+          "pipeline_seeds": 2,
+          "episodes": 4,
+          "mean_return": -4.669493125751615,
+          "ci_low": -4.878165997564793,
+          "ci_high": -4.4608202539384365,
+          "mean_normalized_score": null,
+          "success_rate": 0.0
+        },
+        {
+          "cohort": "4901d4ee93ca7557",
+          "model": "learned",
+          "horizon": 1,
+          "method": "mode_average",
+          "pipeline_seeds": 2,
+          "episodes": 4,
+          "mean_return": -6.880202662199736,
+          "ci_low": -9.97846988774836,
+          "ci_high": -3.7819354366511106,
+          "mean_normalized_score": null,
+          "success_rate": 0.0
+        },
+        {
+          "cohort": "4901d4ee93ca7557",
+          "model": "learned",
+          "horizon": 1,
+          "method": "mode_lcb",
+          "pipeline_seeds": 2,
+          "episodes": 4,
+          "mean_return": -6.847862705588341,
+          "ci_low": -9.954776801168919,
+          "ci_high": -3.740948610007763,
+          "mean_normalized_score": null,
+          "success_rate": 0.0
+        },
+        {
+          "cohort": "4901d4ee93ca7557",
+          "model": "learned",
+          "horizon": 1,
+          "method": "stratified_action",
+          "pipeline_seeds": 2,
+          "episodes": 4,
+          "mean_return": -9.713212910108268,
+          "ci_low": -10.278402855619788,
+          "ci_high": -9.148022964596748,
+          "mean_normalized_score": null,
+          "success_rate": 0.0
+        },
+        {
+          "cohort": "4901d4ee93ca7557",
+          "model": "learned",
+          "horizon": 1,
+          "method": "unimodal_action",
+          "pipeline_seeds": 2,
+          "episodes": 4,
+          "mean_return": -9.757181538268924,
+          "ci_low": -10.162877477705479,
+          "ci_high": -9.351485598832369,
+          "mean_normalized_score": null,
+          "success_rate": 0.0
+        },
+        {
+          "cohort": "4901d4ee93ca7557",
+          "model": "learned",
+          "horizon": 3,
+          "method": "mixture_action",
+          "pipeline_seeds": 2,
+          "episodes": 4,
+          "mean_return": -4.871619652956724,
+          "ci_low": -8.827635988593102,
+          "ci_high": -0.9156033173203468,
+          "mean_normalized_score": null,
+          "success_rate": 0.0
+        },
+        {
+          "cohort": "4901d4ee93ca7557",
+          "model": "learned",
+          "horizon": 3,
+          "method": "mode_average",
+          "pipeline_seeds": 2,
+          "episodes": 4,
+          "mean_return": -6.945027770474553,
+          "ci_low": -10.196113176643848,
+          "ci_high": -3.693942364305258,
+          "mean_normalized_score": null,
+          "success_rate": 0.0
+        },
+        {
+          "cohort": "4901d4ee93ca7557",
+          "model": "learned",
+          "horizon": 3,
+          "method": "mode_lcb",
+          "pipeline_seeds": 2,
+          "episodes": 4,
+          "mean_return": -9.51051761303097,
+          "ci_low": -10.158602066338062,
+          "ci_high": -8.862433159723878,
+          "mean_normalized_score": null,
+          "success_rate": 0.0
+        },
+        {
+          "cohort": "4901d4ee93ca7557",
+          "model": "learned",
+          "horizon": 3,
+          "method": "stratified_action",
+          "pipeline_seeds": 2,
+          "episodes": 4,
+          "mean_return": -7.699561944231391,
+          "ci_low": -10.049834864214063,
+          "ci_high": -5.349289024248719,
+          "mean_normalized_score": null,
+          "success_rate": 0.0
+        },
+        {
+          "cohort": "4901d4ee93ca7557",
+          "model": "learned",
+          "horizon": 3,
+          "method": "unimodal_action",
+          "pipeline_seeds": 2,
+          "episodes": 4,
+          "mean_return": -10.084160403348505,
+          "ci_low": -11.13174333050847,
+          "ci_high": -9.03657747618854,
+          "mean_normalized_score": null,
+          "success_rate": 0.0
+        },
+        {
+          "cohort": "4901d4ee93ca7557",
+          "model": "oracle",
+          "horizon": 1,
+          "method": "mixture_action",
+          "pipeline_seeds": 2,
+          "episodes": 4,
+          "mean_return": 13.466123109683394,
+          "ci_low": 13.365858973935246,
+          "ci_high": 13.566387245431542,
+          "mean_normalized_score": null,
+          "success_rate": 1.0
+        },
+        {
+          "cohort": "4901d4ee93ca7557",
+          "model": "oracle",
+          "horizon": 1,
+          "method": "mode_average",
+          "pipeline_seeds": 2,
+          "episodes": 4,
+          "mean_return": -9.532183159142733,
+          "ci_low": -10.126027658581734,
+          "ci_high": -8.938338659703732,
+          "mean_normalized_score": null,
+          "success_rate": 0.0
+        },
+        {
+          "cohort": "4901d4ee93ca7557",
+          "model": "oracle",
+          "horizon": 1,
+          "method": "mode_lcb",
+          "pipeline_seeds": 2,
+          "episodes": 4,
+          "mean_return": -9.534157916903496,
+          "ci_low": -10.12997717410326,
+          "ci_high": -8.938338659703732,
+          "mean_normalized_score": null,
+          "success_rate": 0.0
+        },
+        {
+          "cohort": "4901d4ee93ca7557",
+          "model": "oracle",
+          "horizon": 1,
+          "method": "stratified_action",
+          "pipeline_seeds": 2,
+          "episodes": 4,
+          "mean_return": 13.191608583554626,
+          "ci_low": 13.161308772861958,
+          "ci_high": 13.221908394247293,
+          "mean_normalized_score": null,
+          "success_rate": 1.0
+        },
+        {
+          "cohort": "4901d4ee93ca7557",
+          "model": "oracle",
+          "horizon": 1,
+          "method": "unimodal_action",
+          "pipeline_seeds": 2,
+          "episodes": 4,
+          "mean_return": 10.795610620640218,
+          "ci_low": 7.919612720608711,
+          "ci_high": 13.671608520671725,
+          "mean_normalized_score": null,
+          "success_rate": 0.75
+        },
+        {
+          "cohort": "4901d4ee93ca7557",
+          "model": "oracle",
+          "horizon": 3,
+          "method": "mixture_action",
+          "pipeline_seeds": 2,
+          "episodes": 4,
+          "mean_return": 5.146977331489325,
+          "ci_low": -2.806658225134015,
+          "ci_high": 13.100612888112664,
+          "mean_normalized_score": null,
+          "success_rate": 0.5
+        },
+        {
+          "cohort": "4901d4ee93ca7557",
+          "model": "oracle",
+          "horizon": 3,
+          "method": "mode_average",
+          "pipeline_seeds": 2,
+          "episodes": 4,
+          "mean_return": -6.831504495814443,
+          "ci_low": -10.123463578522205,
+          "ci_high": -3.53954541310668,
+          "mean_normalized_score": null,
+          "success_rate": 0.0
+        },
+        {
+          "cohort": "4901d4ee93ca7557",
+          "model": "oracle",
+          "horizon": 3,
+          "method": "mode_lcb",
+          "pipeline_seeds": 2,
+          "episodes": 4,
+          "mean_return": -6.842181238345802,
+          "ci_low": -10.123463578522205,
+          "ci_high": -3.5608988981693983,
+          "mean_normalized_score": null,
+          "success_rate": 0.0
+        },
+        {
+          "cohort": "4901d4ee93ca7557",
+          "model": "oracle",
+          "horizon": 3,
+          "method": "stratified_action",
+          "pipeline_seeds": 2,
+          "episodes": 4,
+          "mean_return": 10.336955059319735,
+          "ci_low": 7.922471154481173,
+          "ci_high": 12.751438964158297,
+          "mean_normalized_score": null,
+          "success_rate": 0.75
+        },
+        {
+          "cohort": "4901d4ee93ca7557",
+          "model": "oracle",
+          "horizon": 3,
+          "method": "unimodal_action",
+          "pipeline_seeds": 2,
+          "episodes": 4,
+          "mean_return": 5.056045255623758,
+          "ci_low": -2.900764426216483,
+          "ci_high": 13.012854937463999,
+          "mean_normalized_score": null,
+          "success_rate": 0.5
+        }
+      ],
+      "paired": [
+        {
+          "cohort": "4901d4ee93ca7557",
+          "model": "critic",
+          "horizon": 0,
+          "method": "mixture_action",
+          "baseline": "stratified_action",
+          "pipeline_seeds": 2,
+          "mean_return_difference": -0.15126000065356493,
+          "ci_low": -0.2605576626956463,
+          "ci_high": -0.041962338611483574,
+          "per_seed_differences": [
+            -0.041962338611483574,
+            -0.2605576626956463
+          ]
+        },
+        {
+          "cohort": "4901d4ee93ca7557",
+          "model": "critic",
+          "horizon": 0,
+          "method": "mode_average",
+          "baseline": "mixture_action",
+          "pipeline_seeds": 2,
+          "mean_return_difference": 2.8141177780926228,
+          "ci_low": -0.1775913666933775,
+          "ci_high": 5.805826922878623,
+          "per_seed_differences": [
+            5.805826922878623,
+            -0.1775913666933775
+          ]
+        },
+        {
+          "cohort": "4901d4ee93ca7557",
+          "model": "critic",
+          "horizon": 0,
+          "method": "mode_average",
+          "baseline": "stratified_action",
+          "pipeline_seeds": 2,
+          "mean_return_difference": 2.662857777439058,
+          "ci_low": -0.4381490293890238,
+          "ci_high": 5.763864584267139,
+          "per_seed_differences": [
+            5.763864584267139,
+            -0.4381490293890238
+          ]
+        },
+        {
+          "cohort": "4901d4ee93ca7557",
+          "model": "critic",
+          "horizon": 0,
+          "method": "mode_lcb",
+          "baseline": "mixture_action",
+          "pipeline_seeds": 2,
+          "mean_return_difference": 2.7650119848549366,
+          "ci_low": -0.18049411289393902,
+          "ci_high": 5.710518082603812,
+          "per_seed_differences": [
+            5.710518082603812,
+            -0.18049411289393902
+          ]
+        },
+        {
+          "cohort": "4901d4ee93ca7557",
+          "model": "critic",
+          "horizon": 0,
+          "method": "mode_lcb",
+          "baseline": "stratified_action",
+          "pipeline_seeds": 2,
+          "mean_return_difference": 2.6137519842013717,
+          "ci_low": -0.4410517755895853,
+          "ci_high": 5.668555743992329,
+          "per_seed_differences": [
+            5.668555743992329,
+            -0.4410517755895853
+          ]
+        },
+        {
+          "cohort": "4901d4ee93ca7557",
+          "model": "critic",
+          "horizon": 0,
+          "method": "stratified_action",
+          "baseline": "mixture_action",
+          "pipeline_seeds": 2,
+          "mean_return_difference": 0.15126000065356493,
+          "ci_low": 0.041962338611483574,
+          "ci_high": 0.2605576626956463,
+          "per_seed_differences": [
+            0.041962338611483574,
+            0.2605576626956463
+          ]
+        },
+        {
+          "cohort": "4901d4ee93ca7557",
+          "model": "critic",
+          "horizon": 0,
+          "method": "unimodal_action",
+          "baseline": "mixture_action",
+          "pipeline_seeds": 2,
+          "mean_return_difference": 0.15140898525714874,
+          "ci_low": -0.11054663546383381,
+          "ci_high": 0.4133646059781313,
+          "per_seed_differences": [
+            -0.11054663546383381,
+            0.4133646059781313
+          ]
+        },
+        {
+          "cohort": "4901d4ee93ca7557",
+          "model": "critic",
+          "horizon": 0,
+          "method": "unimodal_action",
+          "baseline": "stratified_action",
+          "pipeline_seeds": 2,
+          "mean_return_difference": 0.00014898460358381271,
+          "ci_low": -0.15250897407531738,
+          "ci_high": 0.152806943282485,
+          "per_seed_differences": [
+            -0.15250897407531738,
+            0.152806943282485
+          ]
+        },
+        {
+          "cohort": "4901d4ee93ca7557",
+          "model": "learned",
+          "horizon": 1,
+          "method": "mixture_action",
+          "baseline": "stratified_action",
+          "pipeline_seeds": 2,
+          "mean_return_difference": 5.043719784356654,
+          "ci_low": 4.687202710658312,
+          "ci_high": 5.4002368580549955,
+          "per_seed_differences": [
+            4.687202710658312,
+            5.4002368580549955
+          ]
+        },
+        {
+          "cohort": "4901d4ee93ca7557",
+          "model": "learned",
+          "horizon": 1,
+          "method": "mode_average",
+          "baseline": "mixture_action",
+          "pipeline_seeds": 2,
+          "mean_return_difference": -2.210709536448121,
+          "ci_low": -5.100303890183568,
+          "ci_high": 0.6788848172873259,
+          "per_seed_differences": [
+            0.6788848172873259,
+            -5.100303890183568
+          ]
+        },
+        {
+          "cohort": "4901d4ee93ca7557",
+          "model": "learned",
+          "horizon": 1,
+          "method": "mode_average",
+          "baseline": "stratified_action",
+          "pipeline_seeds": 2,
+          "mean_return_difference": 2.8330102479085326,
+          "ci_low": 0.29993296787142754,
+          "ci_high": 5.366087527945638,
+          "per_seed_differences": [
+            5.366087527945638,
+            0.29993296787142754
+          ]
+        },
+        {
+          "cohort": "4901d4ee93ca7557",
+          "model": "learned",
+          "horizon": 1,
+          "method": "mode_lcb",
+          "baseline": "mixture_action",
+          "pipeline_seeds": 2,
+          "mean_return_difference": -2.178369579836726,
+          "ci_low": -5.076610803604126,
+          "ci_high": 0.7198716439306736,
+          "per_seed_differences": [
+            0.7198716439306736,
+            -5.076610803604126
+          ]
+        },
+        {
+          "cohort": "4901d4ee93ca7557",
+          "model": "learned",
+          "horizon": 1,
+          "method": "mode_lcb",
+          "baseline": "stratified_action",
+          "pipeline_seeds": 2,
+          "mean_return_difference": 2.8653502045199275,
+          "ci_low": 0.32362605445086956,
+          "ci_high": 5.407074354588985,
+          "per_seed_differences": [
+            5.407074354588985,
+            0.32362605445086956
+          ]
+        },
+        {
+          "cohort": "4901d4ee93ca7557",
+          "model": "learned",
+          "horizon": 1,
+          "method": "stratified_action",
+          "baseline": "mixture_action",
+          "pipeline_seeds": 2,
+          "mean_return_difference": -5.043719784356654,
+          "ci_low": -5.4002368580549955,
+          "ci_high": -4.687202710658312,
+          "per_seed_differences": [
+            -4.687202710658312,
+            -5.4002368580549955
+          ]
+        },
+        {
+          "cohort": "4901d4ee93ca7557",
+          "model": "learned",
+          "horizon": 1,
+          "method": "unimodal_action",
+          "baseline": "mixture_action",
+          "pipeline_seeds": 2,
+          "mean_return_difference": -5.087688412517309,
+          "ci_low": -5.284711480140686,
+          "ci_high": -4.890665344893932,
+          "per_seed_differences": [
+            -4.890665344893932,
+            -5.284711480140686
+          ]
+        },
+        {
+          "cohort": "4901d4ee93ca7557",
+          "model": "learned",
+          "horizon": 1,
+          "method": "unimodal_action",
+          "baseline": "stratified_action",
+          "pipeline_seeds": 2,
+          "mean_return_difference": -0.0439686281606555,
+          "ci_low": -0.2034626342356205,
+          "ci_high": 0.1155253779143095,
+          "per_seed_differences": [
+            -0.2034626342356205,
+            0.1155253779143095
+          ]
+        },
+        {
+          "cohort": "4901d4ee93ca7557",
+          "model": "learned",
+          "horizon": 3,
+          "method": "mixture_action",
+          "baseline": "stratified_action",
+          "pipeline_seeds": 2,
+          "mean_return_difference": 2.827942291274667,
+          "ci_low": 1.2221988756209612,
+          "ci_high": 4.433685706928372,
+          "per_seed_differences": [
+            1.2221988756209612,
+            4.433685706928372
+          ]
+        },
+        {
+          "cohort": "4901d4ee93ca7557",
+          "model": "learned",
+          "horizon": 3,
+          "method": "mode_average",
+          "baseline": "mixture_action",
+          "pipeline_seeds": 2,
+          "mean_return_difference": -2.073408117517829,
+          "ci_low": -9.280509859323502,
+          "ci_high": 5.133693624287844,
+          "per_seed_differences": [
+            5.133693624287844,
+            -9.280509859323502
+          ]
+        },
+        {
+          "cohort": "4901d4ee93ca7557",
+          "model": "learned",
+          "horizon": 3,
+          "method": "mode_average",
+          "baseline": "stratified_action",
+          "pipeline_seeds": 2,
+          "mean_return_difference": 0.7545341737568378,
+          "ci_low": -4.846824152395129,
+          "ci_high": 6.355892499908805,
+          "per_seed_differences": [
+            6.355892499908805,
+            -4.846824152395129
+          ]
+        },
+        {
+          "cohort": "4901d4ee93ca7557",
+          "model": "learned",
+          "horizon": 3,
+          "method": "mode_lcb",
+          "baseline": "mixture_action",
+          "pipeline_seeds": 2,
+          "mean_return_difference": -4.638897960074246,
+          "ci_low": -9.242998749017715,
+          "ci_high": -0.034797171130776405,
+          "per_seed_differences": [
+            -0.034797171130776405,
+            -9.242998749017715
+          ]
+        },
+        {
+          "cohort": "4901d4ee93ca7557",
+          "model": "learned",
+          "horizon": 3,
+          "method": "mode_lcb",
+          "baseline": "stratified_action",
+          "pipeline_seeds": 2,
+          "mean_return_difference": -1.8109556687995791,
+          "ci_low": -4.809313042089343,
+          "ci_high": 1.1874017044901848,
+          "per_seed_differences": [
+            1.1874017044901848,
+            -4.809313042089343
+          ]
+        },
+        {
+          "cohort": "4901d4ee93ca7557",
+          "model": "learned",
+          "horizon": 3,
+          "method": "stratified_action",
+          "baseline": "mixture_action",
+          "pipeline_seeds": 2,
+          "mean_return_difference": -2.827942291274667,
+          "ci_low": -4.433685706928372,
+          "ci_high": -1.2221988756209612,
+          "per_seed_differences": [
+            -1.2221988756209612,
+            -4.433685706928372
+          ]
+        },
+        {
+          "cohort": "4901d4ee93ca7557",
+          "model": "learned",
+          "horizon": 3,
+          "method": "unimodal_action",
+          "baseline": "mixture_action",
+          "pipeline_seeds": 2,
+          "mean_return_difference": -5.212540750391781,
+          "ci_low": -10.216140013188124,
+          "ci_high": -0.20894148759543896,
+          "per_seed_differences": [
+            -0.20894148759543896,
+            -10.216140013188124
+          ]
+        },
+        {
+          "cohort": "4901d4ee93ca7557",
+          "model": "learned",
+          "horizon": 3,
+          "method": "unimodal_action",
+          "baseline": "stratified_action",
+          "pipeline_seeds": 2,
+          "mean_return_difference": -2.3845984591171145,
+          "ci_low": -5.782454306259751,
+          "ci_high": 1.0132573880255222,
+          "per_seed_differences": [
+            1.0132573880255222,
+            -5.782454306259751
+          ]
+        },
+        {
+          "cohort": "4901d4ee93ca7557",
+          "model": "oracle",
+          "horizon": 1,
+          "method": "mixture_action",
+          "baseline": "stratified_action",
+          "pipeline_seeds": 2,
+          "mean_return_difference": 0.2745145261287689,
+          "ci_low": 0.20455020107328892,
+          "ci_high": 0.3444788511842489,
+          "per_seed_differences": [
+            0.20455020107328892,
+            0.3444788511842489
+          ]
+        },
+        {
+          "cohort": "4901d4ee93ca7557",
+          "model": "oracle",
+          "horizon": 1,
+          "method": "mode_average",
+          "baseline": "mixture_action",
+          "pipeline_seeds": 2,
+          "mean_return_difference": -22.998306268826127,
+          "ci_low": -23.692414904013276,
+          "ci_high": -22.304197633638978,
+          "per_seed_differences": [
+            -22.304197633638978,
+            -23.692414904013276
+          ]
+        },
+        {
+          "cohort": "4901d4ee93ca7557",
+          "model": "oracle",
+          "horizon": 1,
+          "method": "mode_average",
+          "baseline": "stratified_action",
+          "pipeline_seeds": 2,
+          "mean_return_difference": -22.723791742697358,
+          "ci_low": -23.347936052829027,
+          "ci_high": -22.09964743256569,
+          "per_seed_differences": [
+            -22.09964743256569,
+            -23.347936052829027
+          ]
+        },
+        {
+          "cohort": "4901d4ee93ca7557",
+          "model": "oracle",
+          "horizon": 1,
+          "method": "mode_lcb",
+          "baseline": "mixture_action",
+          "pipeline_seeds": 2,
+          "mean_return_difference": -23.00028102658689,
+          "ci_low": -23.696364419534802,
+          "ci_high": -22.304197633638978,
+          "per_seed_differences": [
+            -22.304197633638978,
+            -23.696364419534802
+          ]
+        },
+        {
+          "cohort": "4901d4ee93ca7557",
+          "model": "oracle",
+          "horizon": 1,
+          "method": "mode_lcb",
+          "baseline": "stratified_action",
+          "pipeline_seeds": 2,
+          "mean_return_difference": -22.72576650045812,
+          "ci_low": -23.351885568350554,
+          "ci_high": -22.09964743256569,
+          "per_seed_differences": [
+            -22.09964743256569,
+            -23.351885568350554
+          ]
+        },
+        {
+          "cohort": "4901d4ee93ca7557",
+          "model": "oracle",
+          "horizon": 1,
+          "method": "stratified_action",
+          "baseline": "mixture_action",
+          "pipeline_seeds": 2,
+          "mean_return_difference": -0.2745145261287689,
+          "ci_low": -0.3444788511842489,
+          "ci_high": -0.20455020107328892,
+          "per_seed_differences": [
+            -0.20455020107328892,
+            -0.3444788511842489
+          ]
+        },
+        {
+          "cohort": "4901d4ee93ca7557",
+          "model": "oracle",
+          "horizon": 1,
+          "method": "unimodal_action",
+          "baseline": "mixture_action",
+          "pipeline_seeds": 2,
+          "mean_return_difference": -2.670512489043176,
+          "ci_low": -5.646774524822831,
+          "ci_high": 0.3057495467364788,
+          "per_seed_differences": [
+            0.3057495467364788,
+            -5.646774524822831
+          ]
+        },
+        {
+          "cohort": "4901d4ee93ca7557",
+          "model": "oracle",
+          "horizon": 1,
+          "method": "unimodal_action",
+          "baseline": "stratified_action",
+          "pipeline_seeds": 2,
+          "mean_return_difference": -2.3959979629144073,
+          "ci_low": -5.302295673638582,
+          "ci_high": 0.5102997478097677,
+          "per_seed_differences": [
+            0.5102997478097677,
+            -5.302295673638582
+          ]
+        },
+        {
+          "cohort": "4901d4ee93ca7557",
+          "model": "oracle",
+          "horizon": 3,
+          "method": "mixture_action",
+          "baseline": "stratified_action",
+          "pipeline_seeds": 2,
+          "mean_return_difference": -5.18997772783041,
+          "ci_low": -15.558097189292312,
+          "ci_high": 5.178141733631492,
+          "per_seed_differences": [
+            5.178141733631492,
+            -15.558097189292312
+          ]
+        },
+        {
+          "cohort": "4901d4ee93ca7557",
+          "model": "oracle",
+          "horizon": 3,
+          "method": "mode_average",
+          "baseline": "mixture_action",
+          "pipeline_seeds": 2,
+          "mean_return_difference": -11.978481827303767,
+          "ci_low": -16.640158301219344,
+          "ci_high": -7.31680535338819,
+          "per_seed_differences": [
+            -16.640158301219344,
+            -7.31680535338819
+          ]
+        },
+        {
+          "cohort": "4901d4ee93ca7557",
+          "model": "oracle",
+          "horizon": 3,
+          "method": "mode_average",
+          "baseline": "stratified_action",
+          "pipeline_seeds": 2,
+          "mean_return_difference": -17.168459555134177,
+          "ci_low": -22.874902542680502,
+          "ci_high": -11.462016567587852,
+          "per_seed_differences": [
+            -11.462016567587852,
+            -22.874902542680502
+          ]
+        },
+        {
+          "cohort": "4901d4ee93ca7557",
+          "model": "oracle",
+          "horizon": 3,
+          "method": "mode_lcb",
+          "baseline": "mixture_action",
+          "pipeline_seeds": 2,
+          "mean_return_difference": -11.989158569835126,
+          "ci_low": -16.661511786282063,
+          "ci_high": -7.31680535338819,
+          "per_seed_differences": [
+            -16.661511786282063,
+            -7.31680535338819
+          ]
+        },
+        {
+          "cohort": "4901d4ee93ca7557",
+          "model": "oracle",
+          "horizon": 3,
+          "method": "mode_lcb",
+          "baseline": "stratified_action",
+          "pipeline_seeds": 2,
+          "mean_return_difference": -17.179136297665536,
+          "ci_low": -22.874902542680502,
+          "ci_high": -11.48337005265057,
+          "per_seed_differences": [
+            -11.48337005265057,
+            -22.874902542680502
+          ]
+        },
+        {
+          "cohort": "4901d4ee93ca7557",
+          "model": "oracle",
+          "horizon": 3,
+          "method": "stratified_action",
+          "baseline": "mixture_action",
+          "pipeline_seeds": 2,
+          "mean_return_difference": 5.18997772783041,
+          "ci_low": -5.178141733631492,
+          "ci_high": 15.558097189292312,
+          "per_seed_differences": [
+            -5.178141733631492,
+            15.558097189292312
+          ]
+        },
+        {
+          "cohort": "4901d4ee93ca7557",
+          "model": "oracle",
+          "horizon": 3,
+          "method": "unimodal_action",
+          "baseline": "mixture_action",
+          "pipeline_seeds": 2,
+          "mean_return_difference": -0.09093207586556673,
+          "ci_low": -16.001377314329147,
+          "ci_high": 15.819513162598014,
+          "per_seed_differences": [
+            -16.001377314329147,
+            15.819513162598014
+          ]
+        },
+        {
+          "cohort": "4901d4ee93ca7557",
+          "model": "oracle",
+          "horizon": 3,
+          "method": "unimodal_action",
+          "baseline": "stratified_action",
+          "pipeline_seeds": 2,
+          "mean_return_difference": -5.280909803695977,
+          "ci_low": -10.823235580697656,
+          "ci_high": 0.2614159733057022,
+          "per_seed_differences": [
+            -10.823235580697656,
+            0.2614159733057022
+          ]
+        }
+      ]
+    }
+  ]
+}
