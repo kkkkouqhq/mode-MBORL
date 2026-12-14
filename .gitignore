@@ -1,8 +1,19 @@
+# Python
 .venv/
 __pycache__/
 .pytest_cache/
 *.pyc
+*.egg-info/
+
+# pixi environment and code cloned by scripts/setup.sh
+.pixi/
+LOM/
+OfflineRL-Kit/
+
+# experiment outputs (kept on NAS under $MBORL_DATA_ROOT, not in git)
 runs/
 artifacts/
 results/
+*.pth
+
 .DS_Store

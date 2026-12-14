@@ -1,0 +1,62 @@
+[workspace]
+name = "lom-repro"
+description = "Reproduction environment for ICLR 2025 'Learning on One Mode' (LOM)"
+channels = ["conda-forge"]
+platforms = ["linux-64"]
+
+# Conda-side dependencies: everything mujoco-py needs to compile its cython
+# extension without root access (compilers, GL/OSMesa/GLEW headers, patchelf).
+[dependencies]
+python = "3.9.*"
+pip = "*"
+cython = "0.29.*"          # mujoco-py does not compile with Cython >= 3
+numpy = "1.23.*"           # numpy >= 1.24 removes np.bool / np.float used by old deps
+glew = "*"
+libgl-devel = "*"          # provides the libGL.so linker symlink
+mesalib = "<25"            # provides OSMesa (removed from Mesa >= 25) for headless use
+glfw = "*"
+patchelf = "*"
+gcc = "12.*"               # GCC >= 14 rejects mujoco-py's generated C code
+git = "*"
+
+[pypi-dependencies]
+torch = "==2.3.0"          # PyPI wheel ships CUDA 12.1 (matches the paper: 2.3.0+cu121)
+gym = "==0.23.1"           # old gym API (env.step returns 4-tuple) required by LOM
+mujoco-py = "==2.1.2.14"
+h5py = "*"
+termcolor = "*"
+six = "*"
+click = "*"
+wandb = "*"
+tqdm = "*"
+scikit-learn = "*"
+# for OfflineRL-Kit (MOPO and other model-based baselines):
+pandas = "*"
+matplotlib = "*"
+tensorboard = "*"
+
+# d4rl itself is installed by scripts/setup.sh with --no-deps
+# (its setup.py drags in dm_control / mjrl / carla, none of which are
+# needed for the MuJoCo locomotion tasks used in the LOM paper).
+
+[activation.env]
+MUJOCO_PY_MUJOCO_PATH = "$HOME/.mujoco/mujoco210"
+# /usr/lib/x86_64-linux-gnu must precede any CUDA toolkit dirs inherited from
+# the host env: containers shipping CUDA >= 13 have compat libcuda libs that
+# do not support Volta (V100) and shadow the real driver otherwise.
+LD_LIBRARY_PATH = "$HOME/.mujoco/mujoco210/bin:/usr/lib/nvidia:/usr/lib/x86_64-linux-gnu:$LD_LIBRARY_PATH"
+CPATH = "$CONDA_PREFIX/include:$CPATH"
+# Headless rendering on GPU servers without a display:
+MUJOCO_GL = "osmesa"
+
+[tasks]
+setup = "bash scripts/setup.sh"
+check = "python scripts/check_env.py"
+check-data = "python scripts/check_env.py --with-dataset"
+train = "bash scripts/train_one.sh"
+train-all = "bash scripts/run_all.sh"
+train-mopo = "bash scripts/train_mopo.sh"
+train-all-mopo = "bash scripts/run_all_mopo.sh"
+summarize = "python scripts/summarize_results.py"
+summarize-mopo = "python scripts/summarize_results.py --algo mopo"
+tensorboard = "bash -c 'tensorboard --logdir \"${MBORL_DATA_ROOT:-${LOM_NAS_ROOT:-$HOME/mborl-data}}/mopo-runs/log\"'"
