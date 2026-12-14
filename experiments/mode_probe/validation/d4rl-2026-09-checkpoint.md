@@ -872,7 +872,7 @@ walker Q 0.23、model 0.16–0.21、real_H1 0.28；hc 全部不可估。
 - 门实验只做规划时评估，复用 `mode-probe-runs/<task>/seed_k/bundle.pt`，不重训。
 - 数据根统一为 `MBORL_DATA_ROOT`（`LOM_NAS_ROOT` 兼容），默认落到容器本地 `~/mborl-data`——
   必须 export 到 NAS 路径。
-- 两个分支互不包含：`cursor/lom-reproduction-setup-b308`（pixi 环境 + LOM/MOPO 复现脚本）与
+- 两个分支互不包含：LOM/MOPO 复现分支（pixi 环境 + LOM/MOPO 复现脚本）与
   `experiment/mode-aware-validation`（本实验）；用 `git worktree` 并存，实验用 LOM 分支的 pixi
   环境（`pixi shell --manifest-path .../mode-MBORL/pixi.toml`，`PROBE_PYTHON=python`）。
 
@@ -887,7 +887,7 @@ walker Q 0.23、model 0.16–0.21、real_H1 0.28；hc 全部不可估。
 - `experiments/mode_probe/gates/denoise.py`（(e)）、`bc_control.py`（BC 对照）、`evaluate_denoised.py`（(g)）、
   `bellman_residual.py`（(f0)）、`real_env_audit.py`（(f)）。
 - `experiments/mode_probe/gates/README.md`：用法与读表。
-- 分支：`cursor/mode-probe-batch-runner-b308`（基于 `experiment/mode-aware-validation`，PR #2）。
+- 分支：本实验分支（基于 `experiment/mode-aware-validation`，现已合并到 `main`）。
 
 ## 6. 已踩过的坑（不要重复）
 

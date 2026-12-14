@@ -3,7 +3,7 @@
 时长按 25–30 分钟设计，正文 14 页，其余放备用页。图由 `make_figures.py` 生成（英文标注，避免服务器缺中文字体）：
 
 ```bash
-cd /workspace/nas/mode-MBORL-exp && git pull origin cursor/mode-probe-batch-runner-b308
+cd /workspace/nas/mode-MBORL-exp && git pull origin main
 python -m experiments.mode_dyna.make_figures --root $MBORL_DATA_ROOT --out $MBORL_DATA_ROOT/report-figs
 # 只需 numpy + matplotlib；输入缺失的图会跳过并打印 skipped
 ```

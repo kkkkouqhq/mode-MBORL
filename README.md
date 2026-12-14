@@ -1,132 +1,164 @@
-# mode-MBORL
+# mode-MBORL：多模态离线数据上的模式感知 model-based 离线 RL（已归档）
 
-## LOM(ICLR 2025)复现指南
+> **状态：已停止（2026-10 末），仓库归档。** 这里汇总了 2026 年 9–10 月的全部代码、实验记录和结论。
+> 原来分散在多个分支上的工作（最早的 `mode_v0` 原型、D4RL 验证与 mode_dyna 实验、LOM/MOPO 复现环境）已经全部合并到 `main`。
+> 实验产物（数据集、checkpoint、逐 episode 日志、汇总表、图）都在 NAS 的 `$MBORL_DATA_ROOT` 下，没有放进 git。
+> 本文引用的数字都摘自仓库里的实验记录，出处见每一节。
 
-本仓库提供论文 [Learning on One Mode: Addressing Multi-modality in Offline Reinforcement Learning](https://openreview.net/forum?id=upkxzurnLC)(官方代码 [MianchuWang/LOM](https://github.com/MianchuWang/LOM))的完整复现环境,基于 [pixi](https://pixi.sh) 管理,无需 root 权限,适合实验室 GPU 服务器 + NAS 存储的场景。
+## 一句话结论
 
-环境已在 Linux x86_64 上完整验证:mujoco-py 2.1.2.14 编译通过、D4RL 数据集下载与加载正常、LOM 训练可正常启动(Python 3.9 / torch 2.3.0+cu121 / gym 0.23.1 / d4rl master,与论文要求一致)。
+最初的假设是：**按行为模式"提交"的模型 rollout 能生成更好的数据或更好的决策**，并且把这一点带进 model-based 离线 RL（工作名 MoMBO）。
+这个假设在 D4RL 和自建环境上都被否定了。
 
-### 一、快速开始
+1. 在 D4RL locomotion 上，用模型给候选动作打分（H≥1）几乎总是不如 H=0。原因是末端 critic 粗糙、评分噪声大，与"模式"无关；而且这些数据集本身没有跨状态一致、与决策相关的模式。
+2. 在自建的、模式与决策相关的环境上，"提交"同样无益。学习的动力学模型反而会让好的设置全部失效。
+3. 逐层拆解后，唯一稳定的正结果是一个**不需要动力学模型**的机制：先在真实数据上学模式价值，再把被选中模式的动作只喂给现成学习器（IQL / TD3+BC）的 actor，就能稳定提升性能。
 
-```bash
-# 1. 安装 pixi(如果服务器上还没有)
-curl -fsSL https://pixi.sh/install.sh | bash
-source ~/.bashrc
+第 3 条已经不属于 model-based RL，新意也有限，而且只在 toy 环境上验证过，所以这个方向不再继续。
 
-# 2. 克隆本仓库并安装环境(全部装在 ./.pixi 下,不污染系统)
-git clone <本仓库地址> && cd mode-mborl
-pixi install
+## 研究脉络
 
-# 3. 一次性初始化:下载 MuJoCo 2.1.0、克隆 LOM(固定 commit e7cf8a3)、
-#    安装 d4rl + mjrl、触发 mujoco-py 编译
-pixi run setup
+| 时间 | 阶段 | 代码 | 主要记录 |
+|---|---|---|---|
+| 2026-09 初 | **mode v0**：MoMBO 最小实现（Minari 数据，LOM 的 GMM 行为模型 + 用 H 步模型 rollout 替换一步 hyper-Q） | `mode_v0/` | `mode_v0/README.md` |
+| 2026-09 | **复现基线**：pixi 环境、LOM 与 MOPO（OfflineRL-Kit）在 D4RL v2 上的复现脚本 | `pixi.toml`、`scripts/` | `docs/reproduction.md` |
+| 2026-09 | **mode_probe**：D4RL 上的受控验证（决策时规划；候选覆盖、决策单位、误差敏感性三问） | `experiments/mode_probe/` | `experiments/mode_probe/README.md` |
+| 2026-09-26 – 10-06 | **门实验 (gates)**：惩罚扫描、模式结构诊断、评分分解与降噪、critic Bellman 残差、真实环境排序审计 | `experiments/mode_probe/gates/` | checkpoint 第 2–3 节 |
+| 2026-10-07 | **方向重定**：从"决策时规划"转为"Dyna 式合成数据" | — | checkpoint 第 0.1–0.5 节、`phase1-design.md` |
+| 2026-10-08 – 10-21 | **mode_dyna**：自建多岔路走廊；阶段 1（真实动力学）、阶段 2（学习的动力学） | `experiments/mode_dyna/` | checkpoint 第 0.5a–0.5m 节 |
+| 2026-10-22 – 10-23 | **数据价值研究**：固定合成池，拆分"数据进 critic 还是 actor、保留哪类转移、要不要模型" | `mode_dyna/make_pool.py`、`pool_study.py` | checkpoint 第 0.5n–0.5o 节 |
+| 2026-10 末 | 组会汇报、出图，之后停止 | `mode_dyna/make_figures.py` | `group-meeting-2026-10.md` |
 
-# 4. 自检(依赖导入 + 环境 rollout;check-data 会额外下载一个数据集验证)
-pixi run check
-pixi run check-data
+`experiments/mode_probe/validation/d4rl-2026-09-checkpoint.md` 是**完整的逐批工作日志**，包括每一批的预测、结果和判断，以及踩过的坑。
+`experiments/mode_probe/validation/group-meeting-2026-10.md` 是 25 分钟的**组会汇报稿**，最适合快速了解全貌。
 
-# 5. 配置 NAS 路径(数据集、日志、checkpoint 全部落在 NAS 上)
-export MBORL_DATA_ROOT=/mnt/nas/$USER/mborl-data   # 改成你的 NAS 路径(旧名 LOM_NAS_ROOT 仍兼容)
-# 建议写进 ~/.bashrc
+## 主要结果
 
-# 6. 单个任务训练:pixi run train <env_name> [seed] [gpu_id]
-pixi run train halfcheetah-full-replay-v2 0 0
+### 1. D4RL 决策时规划（`mode_probe`，6 任务 × 5 seeds）
 
-# 7. 复现论文完整表格:15 个 D4RL locomotion 任务 x 5 个种子,
-#    在指定 GPU 上轮询分发(共享服务器上请先用 nvidia-smi 确认空闲卡)
-GPUS="0 1 2 3" pixi run train-all
-# 其他选项:SEEDS="0 1 2" MAX_PARALLEL_PER_GPU=2 pixi run train-all
-# 不设 GPUS 时默认使用本机全部 GPU(仅适合独占整台机器时)
-```
+任务为 {halfcheetah, hopper, walker2d} × {medium-expert, medium-replay}-v2。MDN 行为策略产生 K=20 个候选，集成动力学向前滚 H 步，末端接 FQE；H=0 表示只用 critic。下表是 6 任务平均的 normalized score：
 
-长时间实验建议放在 `tmux` / `nohup` 里跑,例如:
+| H | unimodal | mixture | stratified | mode_avg | mode_lcb |
+|---|---|---|---|---|---|
+| 0 | 58.7 | 59.4 | 57.6 | 59.7 | 57.7 |
+| 1 | 60.8 | 61.5 | 59.9 | 55.8 | 54.0 |
+| 3 | 57.5 | 59.9 | 53.9 | 50.7 | 50.9 |
+| 5 | 55.5 | 56.2 | 53.6 | 45.3 | 46.4 |
 
-```bash
-tmux new -s lom
-export MBORL_DATA_ROOT=/mnt/nas/$USER/mborl-data
-pixi run train-all
-```
+- 候选覆盖（stratified − mixture）在 24 格里没有一格显著为正。决策单位（mode_avg − stratified）有 14 格显著为负。H 越大结果越差：hopper-mr 上 H=0 约 90 分，H=5 约 37 分。
+- 门实验对原因的诊断：
+  - 集成分歧惩罚在数据支撑内是惰性的，而且欠校准 3–4 倍。
+  - medium-expert 上只有 16–20% 的状态有 ≥2 个活跃分量，模式身份平均只持续 1.7–12 步，**没有可以"提交"的模式**。
+  - 正式配置（P=4）下候选评分基本是噪声；用公共随机数（CRN）可以零成本降噪。
+  - H=1 的偏差主体是 critic 本身粗糙（Bellman 残差的 sd 是候选 Q 展幅的 0.5–2 倍），不是模型误差。
+- 出处：checkpoint 第 2–3 节；产物在 `$MBORL_DATA_ROOT/mode-probe-runs/` 和 `mode-probe-gates/`。
 
-### 二、目录与产物(全部在 `$MBORL_DATA_ROOT` 下)
+### 2. 自建多岔路走廊，阶段 1：真实动力学（`mode_dyna`，5 seeds）
 
-`MBORL_DATA_ROOT` 是**所有算法**实验数据的根目录(LOM、MOPO 以及以后复现的其他算法各占一个子目录,共用一份数据集)。早期版本叫 `LOM_NAS_ROOT`,脚本仍然识别这个旧名字,已有的数据目录不需要改名或搬动。
+分数定义为 100·(回报 − 数据均值)/(最优固定路线 − 数据均值)，所以可以超过 100。
 
-| 路径 | 内容 |
+| 臂 | IQL | 说明 |
+|---|---|---|
+| A 不增强 | 82.5 | |
+| LOM（oracle 标签） | 69.7 | |
+| C 逐步重采样模式 | 89.1 | |
+| D 按模式提交 | 77.9 | **比 C 差，也比不增强差 → 提交无益** |
+| B 当前 actor 在真实环境滚（完美模型 MOPO） | 103.1 | |
+| M1r 随机选模式 | 103.1 | 与 B 相同 |
+| M1 hyper-Q 每步选模式 | **124.3** | 比 B 多出的增益**全部来自选择** |
+
+切换粘性的效果是单调的，不存在"中间最优"的切换规则（原 RQ3 的 U 形不存在）。出处：checkpoint 第 0.5b 节。
+
+### 3. 阶段 2：学习的动力学模型
+
+换成学习的模型之后，阶段 1 的好臂全部失效（B −10，M1 +10，h=5 的 M1 −172）。原因是数据里没有撞墙样本，模型学不到墙，选择器于是学会"穿墙"。集成分歧惩罚几乎无效，按数据占有率的支撑惩罚有效。另外，对离线数据中没出现过的模式做 max 自举会高估模式价值；改为 keep-mode（代码中的 `sarsa`）自举后，选择器才稳定下来。出处：checkpoint 第 0.5e–0.5j 节。
+
+### 4. 数据价值研究：增益来自哪里（5 seeds，相对不增强的配对差，95% CI）
+
+| 配置（actor 看到什么） | 用模型？ | IQL | TD3+BC |
+|---|---|---|---|
+| 合成数据进 critic 和 actor（固定池） | 是 | −3.1 [−17, 6] | −16 |
+| 只进价值学习 | 是 | −10.0 | +2 |
+| 只进策略提取 | 是 | +7.5 [4.4, 10.2] | −23 |
+| **真实决策状态 + 被选中模式的动作，只进 actor** | **否** | **+8.9 [6.5, 11.9]，5/5** | **+22.7 [15.1, 30.2]，5/5** |
+| 同上，但含 4 步模型状态 | 是 | +9.9 | −26 |
+| 同上，但两个模式均匀采样 | 否 | −0.7 | −41 |
+| 只把真实数据重加权到决策状态 | 否 | −4.7 | −2 |
+
+三点结论：合成数据**有助于策略提取、损害价值学习**；**不需要动力学模型**；**选择就是全部效应**。最终 IQL 从 82 提升到 91，TD3+BC 从 55 提升到 78。出处：checkpoint 第 0.5n–0.5o 节。
+
+## 原假设 vs 结论
+
+| 原计划 | 结论 |
 |---|---|
-| `datasets/` | D4RL 数据集(hdf5,通过 `D4RL_DATASET_DIR` 指向 NAS,只需下载一次) |
-| `runs/<env>_seed<k>_<时间戳>/` | 每次实验的工作目录:`gmm_<env>.pth`(GMM 预训练权重)+ `experiments/.../log.txt`、`progress.csv`(评估曲线) |
-| `mopo-runs/log/<task>/<algo>&.../seed_<k>&.../` | OfflineRL-Kit(MOPO 等)的结果:`record/policy_training_progress.csv`、tensorboard、模型 |
-| `launcher-logs/` | 批量运行时每个任务的 stdout(tqdm 进度等) |
+| RQ1 提交式 rollout（固定模式，轨迹更一致、数据更好） | 三组独立测试都否定：D4RL 闭环诊断、阶段 1 中 D<C、提交代价单调 |
+| RQ2 模式自适应的不确定性惩罚 | 分歧类惩罚无效，支撑类惩罚有效；但最终方法不需要模型，惩罚退出主线 |
+| RQ3 模式切换规则 | 不是性能杠杆，只在学习模型下起支撑约束作用 |
+| "model-based + mode-aware 更好" | 在本测试床上，没有证据表明它优于无模型版本 |
 
-评估指标看 `progress.csv` 里的 `eval/normalized_score`(D4RL 归一化分数,论文表格里报告的就是它,10 个评估 episode 的均值,每 1 万步评估一次)。论文结果为多种子均值,请对每个任务的最终 normalized score 跨种子取平均后与论文 Table 1 对比。
+## 为什么停止
 
-### 三、训练流程说明(对应代码逻辑)
+- 课题的核心主张（模式结构让 **model-based** 离线 RL 更好）没有得到支持。剩下的正结果是一个无模型的策略提取技巧。
+- 这个技巧离已有工作很近：LOM 的 hyper-Q 模式选择，IDQL/SfBC 一类"行为样本 + 价值重采样"，以及 Park et al. 2024 "Is value learning the bottleneck"。新意中等。
+- 它目前只在自建 toy 环境上、用 oracle 模式控制器验证过；而 D4RL locomotion 本身缺少与决策相关的模式，推广前景不明。
+- 外部评审与文献检索（MAC、NBDI、MO2、Wei 2023 等）表明，"模式 + 可变时长 + 数据定义终止 + 选项模型"这一框架已经被覆盖（checkpoint 第 0.5i–0.5m 节）。
 
-每个 run 分两个阶段,均由 `LOM/train.py` 自动完成:
+## 没做完的事（如果以后有人接着做）
 
-1. **GMM 行为策略预训练**(agent 构造时):20 万步极大似然拟合混合高斯行为策略,结束后保存 `gmm_<env>.pth`;
-2. **主训练** 100 万步,每步依次更新:TD3-BC 风格的 Q 网络、mode 价值网络(评估每个高斯分量的期望回报)、以及在最优 mode 上做加权模仿的最终策略。
+- 数据价值研究第三批对照，命令已写在 `experiments/mode_dyna/README.md`，结果尚未跑出：
+  - 全起点 vs 只在决策状态；
+  - 被选模式的真实动作（LOM 式重加权） vs 采新动作；
+  - 更锐的 IQL 温度能否替代模式选择；
+  - 增强量是否饱和。
+- 阶段 3：用学到的 MDN 分量替换 oracle 风格控制器。
+- 外部任务：OGBench PointMaze、antmaze-diverse、walker2d-medium-replay；基线 LOM、IQL、IDQL/SfBC。
+- keep-mode 自举的 hyper-Q 与 LOM 原始行为 hyper-Q 的直接对比。
 
-每个任务的超参数(K、num_mixtures、beta 等)已硬编码在 `LOM/agents/lom.py` 的 `hyperparams` 字典中,与论文一致,无需手动指定。想接 wandb 的话,在训练命令后追加参数:`pixi run train halfcheetah-full-replay-v2 0 0 --enable_wandb 1`(需先 `wandb login`)。
+## 可复用的产物
 
-### 四、环境的关键坑(本仓库已解决,供参考)
+- **D4RL v2 + mujoco-py 的 pixi 环境**：已解决 Cython 3、GCC ≥ 14、Mesa ≥ 25、V100 + CUDA 13 等一系列坑，无需 root。另附 LOM 与 MOPO 的多 seed 批量复现和结果汇总脚本。见 `docs/reproduction.md`。
+- **决策时模型评分的诊断工具**（`experiments/mode_probe/gates/`）：
+  - 评分分解与 CRN 降噪；
+  - BC 对照；
+  - "critic Bellman 残差 / 候选 Q 展幅"作为末端价值函数的验收指标；
+  - 真实环境候选排序审计。
+- **多岔路走廊环境**（`experiments/mode_dyna/fork_env.py`）：纯 numpy、向量化、可任意置态，模式与决策相关且附有可检验的判据，适合做多模态离线 RL 的机制实验。
+- **最小学习器**（`experiments/mode_dyna/learners.py`）：TD3+BC、IQL、BC，支持真实 + 合成混合缓冲区。
 
-复现这类老 D4RL 项目的难点全在 mujoco-py,本环境已经处理好:
+## 仓库结构
 
-- **Cython 3 不兼容**:mujoco-py 2.1.2.14 只能用 Cython 0.29,已在 `pixi.toml` 固定;
-- **GCC ≥ 14 编译失败**:新 GCC 把 mujoco-py 生成的 C 代码中的指针类型不匹配当成错误,已固定 conda-forge `gcc 12`;
-- **Mesa ≥ 25 移除了 OSMesa**:导致 `GL/osmesa.h: No such file` 编译错误,已固定 `mesalib < 25`;
-- **缺 `libGL.so` 链接符号**:通过 conda-forge `libgl-devel` 提供,无需系统 `libgl1-mesa-dev`;
-- **numpy ≥ 1.24 移除 `np.bool`/`np.float`**:已固定 numpy 1.23;
-- **d4rl 官方 setup.py 依赖地狱**(dm_control / flow / carla):以 `--no-deps` 方式安装 d4rl + mjrl,只保留 locomotion 任务所需依赖;`import d4rl` 时打印的 Flow/CARLA/dm_control 警告属正常现象,不影响本论文用到的 MuJoCo locomotion 环境;
-- **无显示器的服务器渲染**:默认 `MUJOCO_GL=osmesa`,headless 可用;
-- **V100 上报 `CUDA-capable device(s) is/are busy or unavailable`**:容器若自带 CUDA ≥ 13 工具包(CUDA 13 已放弃 Volta/V100 支持),其 compat `libcuda` 可能抢在真实驱动库之前被加载。本环境已在 `LD_LIBRARY_PATH` 中把 `/usr/lib/x86_64-linux-gnu`(驱动库位置)置于前面规避。注意 `pixi run` 必须在本仓库目录下执行,否则会用到容器全局的 pixi 环境(其新版 torch 不支持 V100)。
-
-所有环境变量(`MUJOCO_PY_MUJOCO_PATH`、`LD_LIBRARY_PATH`、`CPATH`、`MUJOCO_GL`)由 pixi 激活时自动设置,`pixi run` / `pixi shell` 内无需手动 export。
-
-### 五、MOPO 复现(以及其他 model-based 基线)
-
-**不要用 [tianheyu927/mopo](https://github.com/tianheyu927/mopo) 官方仓库**:它基于 Python 3.6.5 + TensorFlow 1.14(GPU 版只支持 CUDA 10)+ ray 0.7.1 + MuJoCo 2.0,TF 1.14 没有为 Ampere 及之后的 GPU(RTX 30/40、A100 等)编译的 CUDA 内核,在现代显卡上无法用 GPU 运行。而且 MOPO 论文原文的数字是在 **d4rl v0** 数据集上报告的,与 LOM 使用的 v2 不可直接比较。
-
-本仓库改用 [OfflineRL-Kit](https://github.com/yihaosun1124/OfflineRL-Kit) 的 PyTorch 实现(setup 时自动克隆并固定 commit `951302e`),它在 d4rl v2 上复现并公开了 MOPO 的基准结果(4 seeds),与 LOM 的评测口径一致,且直接复用本环境(同一套 torch / gym / d4rl / mujoco-py):
-
-```bash
-# 单任务:pixi run train-mopo <env_name> [seed] [gpu_id]
-pixi run train-mopo halfcheetah-medium-replay-v2 1 0
-
-# 完整基准:9 个 locomotion 任务 x 4 seeds,自动分发到所有 GPU
-pixi run train-all-mopo
+```
+.
+├── README.md                     # 本文件：最终总结
+├── docs/reproduction.md          # pixi 环境与 LOM / MOPO 复现指南
+├── pixi.toml, pixi.lock          # D4RL v2 + mujoco-py 环境（Python 3.9, torch 2.3.0+cu121）
+├── scripts/                      # setup、环境自检、LOM / MOPO 单任务与批量训练、结果汇总
+├── mode_v0/                      # 最早的 MoMBO 五阶段原型（Minari 数据，历史参考）
+└── experiments/
+    ├── mode_probe/               # D4RL 决策时规划的受控验证
+    │   ├── gates/                # 门实验与诊断脚本
+    │   ├── tests/                # 协议正确性测试（pytest）
+    │   └── validation/           # 工作日志 checkpoint、阶段 1 设计、组会汇报稿
+    └── mode_dyna/                # 多岔路走廊、阶段 1/2、数据价值研究、出图脚本
 ```
 
-每个任务的 rollout-length / penalty-coef 已按 OfflineRL-Kit 的推荐值写进 `scripts/train_mopo.sh`,无需手动指定。日志(csv + tensorboard)与模型写入 `$MBORL_DATA_ROOT/mopo-runs/log/<task>/mopo&.../`,评估指标为 `eval/normalized_episode_reward`。OfflineRL-Kit 在 d4rl v2 上的 MOPO 参考结果(可用于和你自己的复现对照):halfcheetah-medium 72.4±4.2、hopper-medium 62.8±38.1、walker2d-medium 84.1±3.2 等,完整表格见其 README。
+## 运行
 
-OfflineRL-Kit 同时提供 COMBO、RAMBO、MOBILE、CQL、IQL、TD3+BC、EDAC 等实现(`OfflineRL-Kit/run_example/`),做 model-based 对比实验时可以直接按 `train_mopo.sh` 的模式扩展。
-
-结果查看:
+- `mode_dyna` 和 `mode_probe` 的 toy 实验只需要 numpy + torch（+ matplotlib 用于出图）。
+- D4RL 相关部分需要 pixi 环境：先执行 `pixi install && pixi run setup`，再进入 `pixi shell`。
+- 各目录 README 里有完整命令，例如：
 
 ```bash
-pixi run summarize-mopo        # 多种子汇总,与 OfflineRL-Kit 的参考分数对照
-pixi run tensorboard           # 训练曲线(浏览器打开 http://<服务器>:6006)
-python scripts/summarize_results.py --algo combo   # 其他 OfflineRL-Kit 算法同理
+pip install -r experiments/mode_probe/requirements.txt
+python -m pytest -q experiments/mode_probe/tests
 ```
 
-**和 LOM 对比时的口径**:两者都用 D4RL v2 数据集、`get_normalized_score` 归一化、每次评估 10 个 episode、取最后 10 次评估的均值、4 个种子,可直接同表比较。注意 OfflineRL-Kit 只为 medium / medium-replay / medium-expert 共 9 个任务提供了调好的 MOPO 超参;expert 与 full-replay 任务需要自行调 `--penalty-coef` 和 `--rollout-length`,否则对比表只能覆盖 9 个重叠任务。MOPO 默认训练 3000 epoch × 1000 步(3M 梯度步,model-based 方法的惯例),比 LOM 的 1M 步长,写报告时注明即可。
+```bash
+python -m experiments.mode_dyna.make_dataset --output runs/fork_k3
+```
 
-### 六、通用方法:复现其他离线 RL 算法时怎么做
+数据根目录统一用环境变量 `MBORL_DATA_ROOT`（旧名 `LOM_NAS_ROOT` 仍兼容）。
 
-- **调用 D4RL**:`import gym, d4rl` 后 `env = gym.make("hopper-medium-v2")`;`d4rl.qlearning_dataset(env)` 返回 `observations / actions / rewards / next_observations / terminals` 五个 numpy 数组(model-based 算法请用 OfflineRL-Kit 的 `offlinerlkit.utils.load_dataset.qlearning_dataset`,它修正了 `next_observations` 在轨迹边界处的错位);评估分数用 `env.get_normalized_score(return) * 100`。数据集只需下载一次,位置由 `D4RL_DATASET_DIR` 决定(本仓库脚本统一指向 `$MBORL_DATA_ROOT/datasets`)。
-- **存数据**:算法代码放代码仓库(git 管理),实验产物统一写到 `$MBORL_DATA_ROOT/<算法>-runs/`,每次运行一个带任务名、种子、时间戳的目录,内含逐次评估的 csv + 最终模型。汇总脚本对任何遵循"目录名含 seed、csv 含归一化分数列"的布局都容易扩展。
-- **结果口径**:一律报告"最后 10 次评估均值,N 个种子的 mean ± std",与论文对齐;不同算法要在同一组任务、同样的种子数量、同样的评估 episode 数下比较。
-- **wandb**:LOM 自带(`--enable_wandb 1`);OfflineRL-Kit 只有 tensorboard/csv,需要 wandb 时在 `run_*.py` 里 `wandb.init(project=..., config=vars(args))`,并在 `Logger` 之外把每个 epoch 的 `eval/*` 用 `wandb.log` 上传即可(约 10 行改动)。
+## 关于分支
 
-### 七、文件说明
-
-- `pixi.toml` / `pixi.lock` — 锁定的环境定义(提交 lock 文件保证跨机器一致);
-- `scripts/setup.sh` — 一次性初始化(MuJoCo 210 / LOM 源码 / d4rl);
-- `scripts/check_env.py` — 环境自检;
-- `scripts/train_one.sh` — LOM 单任务训练,产物写入 NAS;
-- `scripts/run_all.sh` — LOM 多任务多种子批量复现,按 GPU 轮询分发;
-- `scripts/train_mopo.sh` / `scripts/run_all_mopo.sh` — MOPO 对应的单任务 / 批量脚本(含每任务超参);
-- `scripts/summarize_results.py` — 多种子结果汇总,支持 LOM 与任意 OfflineRL-Kit 算法,内置论文/基准参考分数;
-- `LOM/` — setup 时克隆的 LOM 官方代码(已 gitignore,固定在 commit `e7cf8a3`);
-- `OfflineRL-Kit/` — setup 时克隆的 model-based 基线库(已 gitignore,固定在 commit `951302e`)。
+`main` 包含全部内容。`modev0` 和 `experiment/mode-aware-validation` 是早期分支，内容已全部包含在 `main` 中，只作历史保留。
